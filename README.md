@@ -151,6 +151,27 @@ blood test --engine vm
 blood test --engine native
 ```
 
+<!-- blood-libs:benchmarks:start -->
+## Benchmarks (Blood `v0.0.26` / pkg `v0.1.0` vs Rust `1.101`)
+
+Measured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/`wasm-ld` 18.1.3, `rustc 1.101.0`, Node.js v22.24.0 V8, `wasm-opt` 108, `gzip -9 -n`) against `gix-mailmap` 0.36.2 + `gix-actor` 0.45.0 using identical fixtures, identical FNV-1a 64-bit output checksums (`2094211452278712838`), ABBA interleaving, and `5×` liveness gates. Full harness and all 250 libraries: [`Blood-Libs/benchmarks`](https://github.com/Blood-Libs/benchmarks).
+
+**Workload:** 249-git-mailmap Benchmark Workload (Git `.mailmap` Parsing, Snapshot Indexing & Batch Signature Resolution)
+
+| Metric | Blood `v0.0.26` (`0 unsafe`) | Rust `1.101` (`lto=fat`) | Comparison |
+|---|---:|---:|---|
+| **Native x86_64 speed** (median, 15 ABBA) | 0.430 ms/call | 0.812 ms/call | **Blood 1.89× faster** |
+| **Native Peak RSS** (`/usr/bin/time -v`) | 2368 KiB | 2748 KiB | -14% |
+| **Native ELF binary** (stripped release) | 159.6 KiB | 409.4 KiB | -61% |
+| **Release build time** (cold) | 2.5s | 10.2s | 4.1× faster Blood build |
+| **WASM32 speed** (Node V8, 0 host imports) | 0.480 ms/call | 1.034 ms/call | **Blood 2.15× faster** |
+| **WASM32 `speed` size** (raw / `gzip -9 -n`) | 23.4 KiB / **9.3 KiB** | 139.8 KiB / 48.6 KiB | -81% gzip |
+| **WASM32 `size + wasm-opt -Oz`** (raw / gz) | 17.5 KiB / **8.5 KiB** | 107.3 KiB / 46.4 KiB | -82% gzip |
+| **Native LLVM test suite** (`--engine native`) | `ok listed=0 picked=42 executed=42 passed=42 failed=0 skipped=0 refused=0` (0.97s) | — | 0 failed, 0 refused |
+
+> **Honest note:** **Blood is 1.89× faster natively** (`0.430 ms` vs `0.812 ms`) and **Blood is 2.15× faster in WASM32** (-82% `Oz` gz), with `0 unsafe`, `caps: []`, -61% native ELF, and -14% Peak RSS.
+<!-- blood-libs:benchmarks:end -->
+
 ## License
 
 Licensed under the **Apache License, Version 2.0** (see [`LICENSE`](LICENSE) and
