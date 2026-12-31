@@ -1,0 +1,302 @@
+/// Core mailmap entry and resolved-identity types for `git_mailmap`:
+/// zero-allocation `@derive(Copy)` views (`EntryKind`, `EntryView`, `ResolvedView`)
+/// and owned byte/UTF-8 types (`Entry`, `ResolvedIdentity`, `ResolvedStr`).
+namespace git_mailmap
+
+// ---------------------------------------------------------------------------
+// Entry Form Classification & Zero-Allocation `EntryView`
+// ---------------------------------------------------------------------------
+
+/// The 5 valid mapping forms accepted by `gitmailmap(5)` and `gix-mailmap 0.36.2`.
+@derive(Copy, Eq, Show)
+pub enum EntryKind {
+    /// Form 1: `Proper Name <commit@email>`
+    ChangeNameByEmail
+    /// Form 2: `<proper@email> <commit@email>`
+    ChangeEmailByEmail
+    /// Form 3: `Proper Name <proper@email> <commit@email>`
+    ChangeNameAndEmailByEmail
+    /// Form 4: `Proper Name <proper@email> Commit Name <commit@email>`
+    ChangeNameAndEmailByNameAndEmail
+    /// Form 5: `<proper@email> Commit Name <commit@email>`
+    ChangeEmailByNameAndEmail
+}
+
+/// Zero-allocation view of a parsed `.mailmap` line (`@derive(Copy)`).
+///
+/// All spans point directly into the input byte buffer passed to [[EntryIter]].
+@derive(Copy, Eq, Show)
+pub struct EntryView {
+    /// 1-based physical line number in the source buffer.
+    pub line: u32
+    /// Mapping form matched on this line.
+    pub kind: EntryKind
+    /// Proper name to map to (`Span.none()` if unchanged).
+    pub new_name: Span
+    /// Proper email to map to (`Span.none()` if unchanged).
+    pub new_email: Span
+    /// Optional commit author/committer name to match (`Span.none()` for email-only rules).
+    pub old_name: Span
+    /// Commit email to match (always present; may have length 0 for `<>`).
+    pub old_email: Span
+}
+
+/// Borrow `new_name` bytes from `source`, or `.None` if absent.
+@inline(always)
+pub fn EntryView.new_name_bytes(v: EntryView, source: [u8]) -> Option<[u8]> {
+    if v.new_name.is_some() { .Some(v.new_name.slice(source)) } else { .None }
+}
+
+/// Borrow `new_email` bytes from `source`, or `.None` if absent.
+@inline(always)
+pub fn EntryView.new_email_bytes(v: EntryView, source: [u8]) -> Option<[u8]> {
+    if v.new_email.is_some() { .Some(v.new_email.slice(source)) } else { .None }
+}
+
+/// Borrow `old_name` bytes from `source`, or `.None` if absent.
+@inline(always)
+pub fn EntryView.old_name_bytes(v: EntryView, source: [u8]) -> Option<[u8]> {
+    if v.old_name.is_some() { .Some(v.old_name.slice(source)) } else { .None }
+}
+
+/// Borrow `old_email` bytes from `source`.
+@inline(always)
+pub fn EntryView.old_email_bytes(v: EntryView, source: [u8]) -> [u8] {
+    v.old_email.slice(source)
+}
+
+/// Return `true` when this view sets at least one of `new_name` or `new_email`.
+@inline(always)
+pub fn EntryView.has_mapping(v: EntryView) -> bool {
+    v.new_name.is_some() || v.new_email.is_some()
+}
+
+/// Materialize an owned [[Entry]] by copying referenced slices out of `source`.
+pub fn EntryView.to_owned(v: EntryView, source: [u8]) -> Entry {
+    let nn: Option<Vec<u8>> = if v.new_name.is_some() {
+        .Some(clone_bytes(v.new_name.slice(source)))
+    } else {
+        .None
+    }
+    let ne: Option<Vec<u8>> = if v.new_email.is_some() {
+        .Some(clone_bytes(v.new_email.slice(source)))
+    } else {
+        .None
+    }
+    let on: Option<Vec<u8>> = if v.old_name.is_some() {
+        .Some(clone_bytes(v.old_name.slice(source)))
+    } else {
+        .None
+    }
+    Entry {
+        new_name: nn,
+        new_email: ne,
+        old_name: on,
+        old_email: clone_bytes(v.old_email.slice(source)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Owned `Entry` (Full Raw-Byte Parity with `gix_mailmap::Entry`)
+// ---------------------------------------------------------------------------
+
+/// Owned mailmap entry holding raw bytes (supporting UTF-8 and arbitrary non-UTF-8 Git identities).
+@derive(Eq, Show)
+pub struct Entry {
+    /// The proper name to map to.
+    pub new_name: Option<Vec<u8>>
+    /// The proper email to map to.
+    pub new_email: Option<Vec<u8>>
+    /// Optional commit name to match together with `old_email`.
+    pub old_name: Option<Vec<u8>>
+    /// The commit email to match (always required; may be empty `""`).
+    pub old_email: Vec<u8>
+}
+
+/// Construct an empty no-op entry (neither `new_name` nor `new_email`), matching `Entry::default()`.
+/// Ignored when inserted into a [[Snapshot]].
+pub fn Entry.empty() -> Entry {
+    Entry {
+        new_name: .None,
+        new_email: .None,
+        old_name: .None,
+        old_email: Vec.new<u8>(),
+    }
+}
+
+/// Form 1: map `commit_email` to `proper_name` (email unchanged unless case-normalized).
+pub fn Entry.change_name_by_email(proper_name: [u8], commit_email: [u8]) -> Entry {
+    Entry {
+        new_name: .Some(clone_bytes(proper_name)),
+        new_email: .None,
+        old_name: .None,
+        old_email: clone_bytes(commit_email),
+    }
+}
+
+/// Form 2: map `commit_email` to `proper_email` (name unchanged).
+pub fn Entry.change_email_by_email(proper_email: [u8], commit_email: [u8]) -> Entry {
+    Entry {
+        new_name: .None,
+        new_email: .Some(clone_bytes(proper_email)),
+        old_name: .None,
+        old_email: clone_bytes(commit_email),
+    }
+}
+
+/// Form 3: map `commit_email` to `(proper_name, proper_email)`.
+pub fn Entry.change_name_and_email_by_email(
+    proper_name: [u8],
+    proper_email: [u8],
+    commit_email: [u8],
+) -> Entry {
+    Entry {
+        new_name: .Some(clone_bytes(proper_name)),
+        new_email: .Some(clone_bytes(proper_email)),
+        old_name: .None,
+        old_email: clone_bytes(commit_email),
+    }
+}
+
+/// Form 4: map `(commit_name, commit_email)` to `(proper_name, proper_email)`.
+pub fn Entry.change_name_and_email_by_name_and_email(
+    proper_name: [u8],
+    proper_email: [u8],
+    commit_name: [u8],
+    commit_email: [u8],
+) -> Entry {
+    Entry {
+        new_name: .Some(clone_bytes(proper_name)),
+        new_email: .Some(clone_bytes(proper_email)),
+        old_name: .Some(clone_bytes(commit_name)),
+        old_email: clone_bytes(commit_email),
+    }
+}
+
+/// Form 5: map `(commit_name, commit_email)` to `proper_email` (name unchanged).
+pub fn Entry.change_email_by_name_and_email(
+    proper_email: [u8],
+    commit_name: [u8],
+    commit_email: [u8],
+) -> Entry {
+    Entry {
+        new_name: .None,
+        new_email: .Some(clone_bytes(proper_email)),
+        old_name: .Some(clone_bytes(commit_name)),
+        old_email: clone_bytes(commit_email),
+    }
+}
+
+/// Return `true` when this entry specifies at least one of `new_name` or `new_email`.
+@inline(always)
+pub fn Entry.has_mapping(e: Entry) -> bool {
+    e.new_name.is_some() || e.new_email.is_some()
+}
+
+/// Deep-copy an owned [[Entry]].
+pub fn Entry.duplicate(e: Entry) -> Entry {
+    let nn: Option<Vec<u8>> = match e.new_name {
+        .Some(v) => .Some(clone_bytes(v.view_of())),
+        .None => .None,
+    }
+    let ne: Option<Vec<u8>> = match e.new_email {
+        .Some(v) => .Some(clone_bytes(v.view_of())),
+        .None => .None,
+    }
+    let on: Option<Vec<u8>> = match e.old_name {
+        .Some(v) => .Some(clone_bytes(v.view_of())),
+        .None => .None,
+    }
+    Entry {
+        new_name: nn,
+        new_email: ne,
+        old_name: on,
+        old_email: clone_bytes(e.old_email.view_of()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Allocation `ResolvedView` & Owned `ResolvedIdentity` / `ResolvedStr`
+// ---------------------------------------------------------------------------
+
+/// Zero-allocation resolution delta returned by `Snapshot.try_resolve_view` and
+/// `Snapshot.resolve_view` (`@derive(Copy)`).
+///
+/// Present spans point directly into the `Snapshot` arena; absent spans (`Span.none()`)
+/// indicate that the caller's original `name` or `email` bytes remain unchanged.
+@derive(Copy, Eq, Show)
+pub struct ResolvedView {
+    /// Mapped name span inside the `Snapshot` arena, or `Span.none()` if unchanged.
+    pub name: Span
+    /// Mapped (or case-normalized) email span inside the `Snapshot` arena, or `Span.none()` if unchanged.
+    pub email: Span
+}
+
+/// Construct an unchanged [[ResolvedView]].
+@inline(always)
+pub fn ResolvedView.unchanged() -> ResolvedView {
+    ResolvedView { name: Span.none(), email: Span.none() }
+}
+
+/// Return `true` when the name was remapped.
+@inline(always)
+pub fn ResolvedView.has_name(r: ResolvedView) -> bool {
+    r.name.is_some()
+}
+
+/// Return `true` when the email was remapped or case-normalized.
+@inline(always)
+pub fn ResolvedView.has_email(r: ResolvedView) -> bool {
+    r.email.is_some()
+}
+
+/// Return `true` when either name or email changed.
+@inline(always)
+pub fn ResolvedView.is_changed(r: ResolvedView) -> bool {
+    r.name.is_some() || r.email.is_some()
+}
+
+/// Owned resolved Git identity in raw bytes (always lossless even for non-UTF-8 commits).
+@derive(Eq, Show)
+pub struct ResolvedIdentity {
+    /// Final resolved name bytes.
+    pub name: Vec<u8>
+    /// Final resolved email bytes.
+    pub email: Vec<u8>
+    /// `true` if a mailmap rule remapped the name/email or normalized the email casing.
+    pub changed: bool
+}
+
+/// Construct a [[ResolvedIdentity]] from byte slices.
+pub fn ResolvedIdentity.from_bytes(name: [u8], email: [u8], changed: bool) -> ResolvedIdentity {
+    ResolvedIdentity {
+        name: clone_bytes(name),
+        email: clone_bytes(email),
+        changed: changed,
+    }
+}
+
+/// Decode `name` as UTF-8 `str`, failing with `ErrorKind.InvalidUtf8` on malformed bytes.
+pub fn ResolvedIdentity.name_str(r: ResolvedIdentity) -> str fails { MailmapError } {
+    std.text.from_utf8_slice(r.name.view_of()) catch {
+        std.Malformed { .. } => fail MailmapError.new(.InvalidUtf8, 0u64, Span.none()),
+    }
+}
+
+/// Decode `email` as UTF-8 `str`, failing with `ErrorKind.InvalidUtf8` on malformed bytes.
+pub fn ResolvedIdentity.email_str(r: ResolvedIdentity) -> str fails { MailmapError } {
+    std.text.from_utf8_slice(r.email.view_of()) catch {
+        std.Malformed { .. } => fail MailmapError.new(.InvalidUtf8, 0u64, Span.none()),
+    }
+}
+
+/// Owned resolved Git identity decoded as UTF-8 strings.
+@derive(Eq, Show)
+pub struct ResolvedStr {
+    /// Final resolved proper name.
+    pub name: str
+    /// Final resolved proper email.
+    pub email: str
+    /// `true` if a mailmap rule remapped the name/email or normalized the email casing.
+    pub changed: bool
+}

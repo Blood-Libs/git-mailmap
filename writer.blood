@@ -1,0 +1,290 @@
+/// Canonical `.mailmap` writer (`MailmapWriter`, `to_mailmap`, `to_mailmap_str`)
+/// and zero-allocation fixed-buffer formatter (`format_entry_into`).
+///
+/// Emits the minimal canonical `gitmailmap(5)` representation for all 5 valid entry forms,
+/// round-tripping faithfully through `parse_strict` and `Snapshot.from_bytes`.
+namespace git_mailmap
+
+/// Streaming builder for canonical `.mailmap` documents.
+pub struct MailmapWriter {
+    priv out: std.bytes.Bytes
+}
+
+/// Construct an empty [[MailmapWriter]].
+pub fn MailmapWriter.new() -> MailmapWriter {
+    MailmapWriter { out: std.bytes.Bytes.new() }
+}
+
+/// Construct a [[MailmapWriter]] with pre-allocated byte capacity.
+pub fn MailmapWriter.with_capacity(cap: u64) -> MailmapWriter {
+    MailmapWriter { out: std.bytes.Bytes.with_capacity(cap) }
+}
+
+/// Emit a full-line `# ...` comment (or bare `#` if `text` is empty) terminated by `\n`.
+pub fn MailmapWriter.comment(mut w: MailmapWriter, text: [u8]) {
+    w.out.push_byte(0x23u8)
+    if text.len() > 0u64 {
+        w.out.push_byte(0x20u8)
+        w.out.push_bytes(text)
+    }
+    w.out.push_byte(0x0Au8)
+}
+
+/// Emit a blank line (`\n`).
+pub fn MailmapWriter.blank_line(mut w: MailmapWriter) {
+    w.out.push_byte(0x0Au8)
+}
+
+/// Append `<bytes>` into `out`.
+@inline
+priv fn push_angle_email(mut out: std.bytes.Bytes, email: [u8]) {
+    out.push_byte(0x3Cu8)
+    out.push_bytes(email)
+    out.push_byte(0x3Eu8)
+}
+
+/// Write a single canonical mailmap line from raw optional slices (skips entries that have
+/// neither `new_name` nor `new_email`).
+priv fn write_entry_slices(
+    mut out: std.bytes.Bytes,
+    has_nn: bool,
+    nn: [u8],
+    has_ne: bool,
+    ne: [u8],
+    has_on: bool,
+    on: [u8],
+    oe: [u8],
+) {
+    if !has_nn && !has_ne {
+        return
+    }
+    if has_nn && !has_ne && !has_on {
+        // Form 1: `Proper Name <commit@email>`
+        out.push_bytes(nn)
+        out.push_byte(0x20u8)
+        push_angle_email(mut out, oe)
+        out.push_byte(0x0Au8)
+        return
+    }
+    if !has_nn && has_ne && !has_on {
+        // Form 2: `<proper@email> <commit@email>`
+        push_angle_email(mut out, ne)
+        out.push_byte(0x20u8)
+        push_angle_email(mut out, oe)
+        out.push_byte(0x0Au8)
+        return
+    }
+    if has_nn && has_ne && !has_on {
+        // Form 3: `Proper Name <proper@email> <commit@email>`
+        out.push_bytes(nn)
+        out.push_byte(0x20u8)
+        push_angle_email(mut out, ne)
+        out.push_byte(0x20u8)
+        push_angle_email(mut out, oe)
+        out.push_byte(0x0Au8)
+        return
+    }
+    if has_nn && has_ne && has_on {
+        // Form 4: `Proper Name <proper@email> Commit Name <commit@email>`
+        out.push_bytes(nn)
+        out.push_byte(0x20u8)
+        push_angle_email(mut out, ne)
+        out.push_byte(0x20u8)
+        out.push_bytes(on)
+        out.push_byte(0x20u8)
+        push_angle_email(mut out, oe)
+        out.push_byte(0x0Au8)
+        return
+    }
+    if !has_nn && has_ne && has_on {
+        // Form 5: `<proper@email> Commit Name <commit@email>`
+        push_angle_email(mut out, ne)
+        out.push_byte(0x20u8)
+        out.push_bytes(on)
+        out.push_byte(0x20u8)
+        push_angle_email(mut out, oe)
+        out.push_byte(0x0Au8)
+        return
+    }
+    // Edge case: programmatically constructed `(Some(new_name), None, Some(old_name), old_email)`
+    // — emit as Form 4 reusing `old_email` as `proper@email` so it parses back faithfully.
+    out.push_bytes(nn)
+    out.push_byte(0x20u8)
+    push_angle_email(mut out, oe)
+    out.push_byte(0x20u8)
+    out.push_bytes(on)
+    out.push_byte(0x20u8)
+    push_angle_email(mut out, oe)
+    out.push_byte(0x0Au8)
+}
+
+/// Write an owned [[Entry]] in its canonical `.mailmap` line form.
+pub fn MailmapWriter.write_entry(mut w: MailmapWriter, entry: Entry) {
+    let empty: [u8; 0] = []
+    let has_nn: bool = entry.new_name.is_some()
+    let nn: [u8] = match entry.new_name {
+        .Some(v) => v.view_of(),
+        .None => empty,
+    }
+    let has_ne: bool = entry.new_email.is_some()
+    let ne: [u8] = match entry.new_email {
+        .Some(v) => v.view_of(),
+        .None => empty,
+    }
+    let has_on: bool = entry.old_name.is_some()
+    let on: [u8] = match entry.old_name {
+        .Some(v) => v.view_of(),
+        .None => empty,
+    }
+    write_entry_slices(mut w.out, has_nn, nn, has_ne, ne, has_on, on, entry.old_email.view_of())
+}
+
+/// Write a zero-allocation [[EntryView]] backed by `source` in its canonical `.mailmap` line form.
+pub fn MailmapWriter.write_entry_view(mut w: MailmapWriter, ev: EntryView, source: [u8]) {
+    write_entry_slices(
+        mut w.out,
+        ev.new_name.is_some(),
+        ev.new_name.slice(source),
+        ev.new_email.is_some(),
+        ev.new_email.slice(source),
+        ev.old_name.is_some(),
+        ev.old_name.slice(source),
+        ev.old_email.slice(source),
+    )
+}
+
+/// Write every active entry of `snap` in canonical sorted `(old_email, old_name)` order.
+pub fn MailmapWriter.write_snapshot(mut w: MailmapWriter, snap: Snapshot) {
+    let list: Vec<Entry> = snap.entries()
+    let n: u64 = list.len()
+    let i: u64 = 0u64
+    while i < n {
+        w.write_entry(list[i])
+        i += 1u64
+    }
+}
+
+/// Borrow the accumulated output bytes.
+@inline(always)
+pub fn MailmapWriter.as_bytes(w: MailmapWriter) -> [u8] {
+    w.out.view_of()
+}
+
+/// Consume the writer and return the raw `.mailmap` bytes (lossless even for non-UTF-8 entries).
+pub fn MailmapWriter.into_bytes(move w: MailmapWriter) -> Vec<u8> {
+    std.bytes.Bytes.into_vec(move w.out)
+}
+
+/// Consume the writer and return UTF-8 `str`, failing with `ErrorKind.InvalidUtf8` if non-UTF-8.
+pub fn MailmapWriter.finish(move w: MailmapWriter) -> str fails { MailmapError } {
+    w.out.to_str() catch {
+        std.Malformed { .. } => fail MailmapError.new(.InvalidUtf8, 0u64, Span.none()),
+    }
+}
+
+/// Serialize `snap` to canonical sorted `.mailmap` bytes.
+pub fn to_mailmap(snap: Snapshot) -> Vec<u8> {
+    let w: MailmapWriter = MailmapWriter.with_capacity(snap.entry_count() * 48u64)
+    w.write_snapshot(snap)
+    MailmapWriter.into_bytes(move w)
+}
+
+/// Serialize `snap` to a canonical sorted `.mailmap` UTF-8 string.
+pub fn to_mailmap_str(snap: Snapshot) -> str fails { MailmapError } {
+    let w: MailmapWriter = MailmapWriter.with_capacity(snap.entry_count() * 48u64)
+    w.write_snapshot(snap)
+    MailmapWriter.finish(move w)?
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Allocation Fixed-Buffer Entry Formatter (`@budget(max_heap_allocs: 0)`)
+// ---------------------------------------------------------------------------
+
+@inline
+priv fn put_byte(mut out: [u8], pos: u64, b: u8) -> u64 fails { MailmapError } {
+    if pos >= out.len() {
+        fail MailmapError.new(.BufferTooSmall, 0u64, Span.none())
+    }
+    out[pos] = b
+    pos + 1u64
+}
+
+@inline
+priv fn put_slice(mut out: [u8], pos: u64, src: [u8]) -> u64 fails { MailmapError } {
+    let n: u64 = src.len()
+    if pos + n > out.len() {
+        fail MailmapError.new(.BufferTooSmall, 0u64, Span.none())
+    }
+    let i: u64 = 0u64
+    while i < n {
+        out[pos + i] = src[i]
+        i += 1u64
+    }
+    pos + n
+}
+
+@inline
+priv fn put_angle(mut out: [u8], pos: u64, email: [u8]) -> u64 fails { MailmapError } {
+    let p: u64 = put_byte(mut out, pos, 0x3Cu8)?
+    p = put_slice(mut out, p, email)?
+    put_byte(mut out, p, 0x3Eu8)?
+}
+
+/// Format an [[EntryView]] (backed by `source`) into caller-owned buffer `out` with
+/// **0 heap allocations** (no trailing `\n`), returning the number of bytes written.
+pub fn format_entry_into(
+    ev: EntryView,
+    source: [u8],
+    mut out: [u8],
+) -> u64 fails { MailmapError } {
+    if !ev.has_mapping() {
+        return 0u64
+    }
+    let p: u64 = 0u64
+    let has_nn: bool = ev.new_name.is_some()
+    let has_ne: bool = ev.new_email.is_some()
+    let has_on: bool = ev.old_name.is_some()
+    let oe: [u8] = ev.old_email.slice(source)
+
+    if has_nn && !has_ne && !has_on {
+        p = put_slice(mut out, p, ev.new_name.slice(source))?
+        p = put_byte(mut out, p, 0x20u8)?
+        return put_angle(mut out, p, oe)?
+    }
+    if !has_nn && has_ne && !has_on {
+        p = put_angle(mut out, p, ev.new_email.slice(source))?
+        p = put_byte(mut out, p, 0x20u8)?
+        return put_angle(mut out, p, oe)?
+    }
+    if has_nn && has_ne && !has_on {
+        p = put_slice(mut out, p, ev.new_name.slice(source))?
+        p = put_byte(mut out, p, 0x20u8)?
+        p = put_angle(mut out, p, ev.new_email.slice(source))?
+        p = put_byte(mut out, p, 0x20u8)?
+        return put_angle(mut out, p, oe)?
+    }
+    if has_nn && has_ne && has_on {
+        p = put_slice(mut out, p, ev.new_name.slice(source))?
+        p = put_byte(mut out, p, 0x20u8)?
+        p = put_angle(mut out, p, ev.new_email.slice(source))?
+        p = put_byte(mut out, p, 0x20u8)?
+        p = put_slice(mut out, p, ev.old_name.slice(source))?
+        p = put_byte(mut out, p, 0x20u8)?
+        return put_angle(mut out, p, oe)?
+    }
+    if !has_nn && has_ne && has_on {
+        p = put_angle(mut out, p, ev.new_email.slice(source))?
+        p = put_byte(mut out, p, 0x20u8)?
+        p = put_slice(mut out, p, ev.old_name.slice(source))?
+        p = put_byte(mut out, p, 0x20u8)?
+        return put_angle(mut out, p, oe)?
+    }
+    // Fallback for programmatic `(new_name, None, old_name, old_email)`:
+    p = put_slice(mut out, p, ev.new_name.slice(source))?
+    p = put_byte(mut out, p, 0x20u8)?
+    p = put_angle(mut out, p, oe)?
+    p = put_byte(mut out, p, 0x20u8)?
+    p = put_slice(mut out, p, ev.old_name.slice(source))?
+    p = put_byte(mut out, p, 0x20u8)?
+    put_angle(mut out, p, oe)?
+}

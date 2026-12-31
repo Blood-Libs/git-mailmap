@@ -1,0 +1,408 @@
+/// Unit tests for `Snapshot` resolution, merging, precedence, email case normalization,
+/// canonical sorted enumeration, equality, and `MailmapWriter` / `to_mailmap`, porting all
+/// upstream `gix-mailmap 0.36.2` (`tests/mailmap/snapshot.rs` + `src/snapshot/util.rs`)
+/// and Git `git check-mailmap` baseline vectors.
+namespace git_mailmap
+
+priv fn assert_resolved(snap: Snapshot, name: [u8], email: [u8], exp_name: [u8], exp_email: [u8], exp_changed: bool) {
+    let r: ResolvedIdentity = snap.resolve(name, email)
+    assert bytes_eq(r.name.view_of(), exp_name)
+    assert bytes_eq(r.email.view_of(), exp_email)
+    assert r.changed == exp_changed
+    if exp_changed {
+        assert snap.try_resolve(name, email) == .Some(r)
+    } else {
+        assert snap.try_resolve(name, email).is_none()
+    }
+}
+
+test "upstream_util_cmp_ignore_ascii_case" {
+    assert cmp_ignore_ascii_case("FooBar", "foobar") == .Equal
+    assert eq_ignore_ascii_case("FooBar", "foobar")
+
+    // Non-ASCII characters are NOT folded (exact match to `gix-mailmap`).
+    assert cmp_ignore_ascii_case("Masse", "Maße") != .Equal
+    assert !eq_ignore_ascii_case("Masse", "Maße")
+
+    // Invalid UTF-8 bytes do not disable ASCII case folding.
+    let a1: [u8; 4] = [0x46u8, 0x4Fu8, 0x4Fu8, 0xFFu8]
+    let b1: [u8; 4] = [0x66u8, 0x6Fu8, 0x6Fu8, 0xFFu8]
+    assert cmp_ignore_ascii_case(a1, b1) == .Equal
+    assert eq_ignore_ascii_case(a1, b1)
+
+    let upper_a: [u8; 1] = [0x41u8]
+    let lower_a: [u8; 1] = [0x61u8]
+    let b_ff: [u8; 2] = [0x42u8, 0xFFu8]
+    assert cmp_ignore_ascii_case(upper_a, b_ff) == cmp_ignore_ascii_case(lower_a, b_ff)
+}
+
+test "upstream_snapshot_typical_resolve_and_sorted_entries" {
+    let typical: str = """
+# from the mailmap docs
+
+Joe R. Developer <joe@example.com>
+Joe R. Developer <joe@example.com> Joe <bugs@example.com>
+
+Jane Doe <jane@example.com> <jane@laptop.(none)>
+Jane Doe <jane@example.com> <jane@desktop.(none)>
+Jane Doe <jane@example.com> Jane <bugs@example.com>
+<jane@example.com> Jane <Jane@ipad.(none)>
+"""
+    let snap: Snapshot = Snapshot.from_bytes(typical)
+
+    // Email-only name remap + email case normalization to mailmap's `joe@example.com`.
+    assert_resolved(snap, "Foo", "Joe@example.com", "Joe R. Developer", "joe@example.com", true)
+    assert_resolved(snap, "Joe", "bugs@example.com", "Joe R. Developer", "joe@example.com", true)
+    assert_resolved(snap, "Jane", "jane@laptop.(none)", "Jane Doe", "jane@example.com", true)
+    assert_resolved(snap, "Jane", "jane@desktop.(none)", "Jane Doe", "jane@example.com", true)
+    assert_resolved(snap, "janE", "Bugs@example.com", "Jane Doe", "jane@example.com", true)
+    // Form 5: email mapped by name+email, preserving input name casing.
+    assert_resolved(snap, "janE", "jane@ipad.(none)", "janE", "jane@example.com", true)
+
+    // Unmatched email.
+    assert_resolved(snap, "Jane", "other@example.com", "Jane", "other@example.com", false)
+    // Matched email with only name-specific rules and unmatched name (exact email case -> None).
+    assert_resolved(snap, "Jean", "bugs@example.com", "Jean", "bugs@example.com", false)
+    // Matched email with unmatched name, DIFFERENT email case -> normalizes email case!
+    assert_resolved(snap, "Jean", "BUGS@example.com", "Jean", "bugs@example.com", true)
+
+    // Exact canonical sorted `entries()` order matching `gix-mailmap 0.36.2`.
+    let ents: Vec<Entry> = snap.entries()
+    assert ents.len() == 6u64
+    assert snap.entry_count() == 6u64
+    assert ents[0u64] == Entry.change_name_and_email_by_name_and_email("Jane Doe", "jane@example.com", "Jane", "bugs@example.com")
+    assert ents[1u64] == Entry.change_name_and_email_by_name_and_email("Joe R. Developer", "joe@example.com", "Joe", "bugs@example.com")
+    assert ents[2u64] == Entry.change_name_and_email_by_email("Jane Doe", "jane@example.com", "jane@desktop.(none)")
+    assert ents[3u64] == Entry.change_email_by_name_and_email("jane@example.com", "Jane", "Jane@ipad.(none)")
+    assert ents[4u64] == Entry.change_name_and_email_by_email("Jane Doe", "jane@example.com", "jane@laptop.(none)")
+    assert ents[5u64] == Entry.change_name_by_email("Joe R. Developer", "joe@example.com")
+}
+
+test "upstream_snapshot_empty_emails_can_be_mapped" {
+    let snap: Snapshot = Snapshot.from_bytes("Canonical Name <canonical@example.com> <>")
+    assert_resolved(snap, "Any Name", "", "Canonical Name", "canonical@example.com", true)
+    assert_resolved(snap, "Any Name", "other@example.com", "Any Name", "other@example.com", false)
+}
+
+test "upstream_snapshot_non_name_and_name_mappings_do_not_clash" {
+    let e1: Entry = Entry.change_name_by_email("new-name", "old-email")
+    let e2: Entry = Entry.change_name_and_email_by_name_and_email(
+        "other-new-name",
+        "other-new-email",
+        "old-name",
+        "old-email",
+    )
+    let fwd: Vec<Entry> = [e1.duplicate(), e2.duplicate()]
+    let rev: Vec<Entry> = [e2.duplicate(), e1.duplicate()]
+
+    let s_fwd: Snapshot = Snapshot.from_entries(fwd.view_of())
+    let s_rev: Snapshot = Snapshot.from_entries(rev.view_of())
+    assert s_fwd == s_rev
+
+    let snaps: [u64; 2] = [0u64, 1u64]
+    let i: u64 = 0u64
+    while i < 2u64 {
+        let _ = snaps[i]
+        let s: view Snapshot = if i == 0u64 { s_fwd } else { s_rev }
+        assert_resolved(s, "replace-by-email", "Old-Email", "new-name", "old-email", true)
+        assert_resolved(s, "old-name", "Old-Email", "other-new-name", "other-new-email", true)
+        let ents: Vec<Entry> = s.entries()
+        assert ents.len() == 2u64
+        assert ents[0u64] == Entry.change_name_by_email("new-name", "old-email")
+        assert ents[1u64] == Entry.change_name_and_email_by_name_and_email(
+            "other-new-name",
+            "other-new-email",
+            "old-name",
+            "old-email",
+        )
+        i += 1u64
+    }
+}
+
+test "upstream_snapshot_overwrite_entries" {
+    let overwrite_txt: str = """
+# overwrite previously seen values
+
+A <old-a-email>
+A-overwritten <old-a-email>
+
+B <new-b-email> <old-b-email>
+B-overwritten <new-b-email-overwritten> <old-b-email>
+
+C <new-c-email> old-C <old-c-email>
+C-overwritten <new-c-email-overwritten> old-C <old-c-email>
+
+<new-d-email> <old-d-email>
+<new-d-email-overwritten> <old-d-email>
+"""
+    let snap: Snapshot = Snapshot.from_bytes(overwrite_txt)
+    assert_resolved(snap, "does not matter", "old-a-email", "A-overwritten", "old-a-email", true)
+    assert_resolved(snap, "to be replaced", "old-b-EMAIL", "B-overwritten", "new-b-email-overwritten", true)
+    assert_resolved(snap, "old-c", "old-C-email", "C-overwritten", "new-c-email-overwritten", true)
+    assert_resolved(snap, "unchanged", "old-d-email", "unchanged", "new-d-email-overwritten", true)
+
+    let ents: Vec<Entry> = snap.entries()
+    assert ents.len() == 4u64
+    assert ents[0u64] == Entry.change_name_by_email("A-overwritten", "old-a-email")
+    assert ents[1u64] == Entry.change_name_and_email_by_email("B-overwritten", "new-b-email-overwritten", "old-b-email")
+    assert ents[2u64] == Entry.change_name_and_email_by_name_and_email(
+        "C-overwritten",
+        "new-c-email-overwritten",
+        "old-C",
+        "old-c-email",
+    )
+    assert ents[3u64] == Entry.change_email_by_email("new-d-email-overwritten", "old-d-email")
+}
+
+test "upstream_snapshot_invalid_entries_are_ignored_across_all_splits" {
+    let invalid_pair: Vec<Entry> = [Entry.empty(), Entry.empty()]
+    assert Snapshot.from_entries(invalid_pair.view_of()) == Snapshot.new()
+    assert Snapshot.from_entries(invalid_pair.view_of()).is_empty()
+
+    let entries: Vec<Entry> = [
+        Entry.empty(),
+        Entry.change_name_by_email("First", "old"),
+        Entry.empty(),
+        Entry.change_email_by_email("new", "old"),
+        Entry.empty(),
+        Entry.change_name_by_email("Last", "old"),
+        Entry.empty(),
+    ]
+    let exp_list: Vec<Entry> = [Entry.change_name_and_email_by_email("Last", "new", "old")]
+    let expected: Snapshot = Snapshot.from_entries(exp_list.view_of())
+
+    let split: u64 = 0u64
+    while split <= entries.len() {
+        let s: Snapshot = Snapshot.from_entries(entries.view_of()[0u64..split])
+        s.merge_entries(entries.view_of()[split..entries.len()])
+        assert s == expected
+
+        s.merge_entries(invalid_pair.view_of())
+        assert s == expected
+        split += 1u64
+    }
+}
+
+test "upstream_git_baseline_partial_updates_all_splits" {
+    let mailmap: str = """
+First <first@example.com> <old@example.com>
+Second <OLD@example.com>
+<last@example.com> <old@example.com>
+<other@example.com> <other-old@example.com>
+Other <other-old@example.com>
+Fallback <fallback@example.com> <shared@example.com>
+Earlier <earlier@example.com> Jane <shared@example.com>
+<later@example.com> jAnE <SHARED@example.com>
+"""
+    let entries: Vec<Entry> = parse_strict(mailmap)?
+    assert entries.len() == 8u64
+
+    let split: u64 = 0u64
+    while split <= entries.len() {
+        let snap: Snapshot = Snapshot.from_entries(entries.view_of()[0u64..split])
+        snap.merge_entries(entries.view_of()[split..entries.len()])
+
+        // Exact `git check-mailmap` baseline outputs:
+        // Second <last@example.com>
+        // Other <other@example.com>
+        // Jane <later@example.com>
+        // Fallback <fallback@example.com>
+        assert_resolved(snap, "Original", "old@example.com", "Second", "last@example.com", true)
+        assert_resolved(snap, "Original", "other-old@example.com", "Other", "other@example.com", true)
+        assert_resolved(snap, "Jane", "shared@example.com", "Jane", "later@example.com", true)
+        assert_resolved(snap, "Unknown", "shared@example.com", "Fallback", "fallback@example.com", true)
+        split += 1u64
+    }
+}
+
+test "upstream_git_baseline_case_folding_non_utf8_keys_all_splits" {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("Alpha <alpha@example.com> <A>\n")
+    b.push_str("Byte <byte@example.com> <B")
+    b.push_byte(0xFFu8)
+    b.push_str(">\n")
+    b.push_str("Zulu <zulu@example.com> <Z>\n")
+    b.push_str("Alpha <alpha@example.com> A <shared>\n")
+    b.push_str("Byte <byte@example.com> B")
+    b.push_byte(0xFFu8)
+    b.push_str(" <shared>\n")
+    b.push_str("Zulu <zulu@example.com> Z <shared>\n")
+
+    let entries: Vec<Entry> = parse_strict(b.view_of())?
+    assert entries.len() == 6u64
+
+    let b_lower_ff: [u8; 2] = [0x62u8, 0xFFu8]
+    let split: u64 = 0u64
+    while split <= entries.len() {
+        let snap: Snapshot = Snapshot.from_entries(entries.view_of()[0u64..split])
+        snap.merge_entries(entries.view_of()[split..entries.len()])
+
+        assert_resolved(snap, "Original", "a", "Alpha", "alpha@example.com", true)
+        assert_resolved(snap, "Original", b_lower_ff, "Byte", "byte@example.com", true)
+        assert_resolved(snap, "Original", "z", "Zulu", "zulu@example.com", true)
+        assert_resolved(snap, "a", "shared", "Alpha", "alpha@example.com", true)
+        assert_resolved(snap, b_lower_ff, "shared", "Byte", "byte@example.com", true)
+        assert_resolved(snap, "z", "shared", "Zulu", "zulu@example.com", true)
+        split += 1u64
+    }
+}
+
+test "snapshot_merge_two_snapshots_preserves_precedence" {
+    let base_mm: str = """
+Alice Old <alice.old@corp.example> <a@legacy.example>
+Bob Dev <bob@corp.example> Bob <team@corp.example>
+Carol <carol@corp.example>
+"""
+    let overlay_mm: str = """
+Alice New <A@LEGACY.EXAMPLE>
+<bob.new@corp.example> bob <TEAM@CORP.EXAMPLE>
+Dave <dave@corp.example> <d@legacy.example>
+"""
+    let s1: Snapshot = Snapshot.from_bytes(base_mm)
+    let s2: Snapshot = Snapshot.from_bytes(overlay_mm)
+    s1.merge(s2)
+
+    let combined: Snapshot = Snapshot.from_bytes(base_mm)
+    combined.merge_bytes(overlay_mm)
+    assert s1 == combined
+
+    assert_resolved(s1, "x", "a@legacy.example", "Alice New", "alice.old@corp.example", true)
+    assert_resolved(s1, "Bob", "team@corp.example", "Bob", "bob.new@corp.example", true)
+    assert_resolved(s1, "c", "carol@corp.example", "Carol", "carol@corp.example", true)
+    assert_resolved(s1, "d", "d@legacy.example", "Dave", "dave@corp.example", true)
+}
+
+test "snapshot_parse_strict_and_merge_bytes_strict_atomicity" {
+    let snap: Snapshot = Snapshot.parse_strict("Alice <alice@corp.example>\n")?
+    let failed: bool = try {
+        snap.merge_bytes_strict("Bob <bob@corp.example>\nmalformed_no_email\n")?
+        false
+    } catch {
+        MailmapError { kind, line, .. } => kind == .MissingEmail && line == 2u64,
+    }
+    assert failed
+    // Strict merge failed atomically — Bob must NOT have been inserted.
+    assert snap.email_count() == 1u64
+    assert_resolved(snap, "x", "bob@corp.example", "x", "bob@corp.example", false)
+    assert_resolved(snap, "x", "alice@corp.example", "Alice", "alice@corp.example", true)
+}
+
+test "snapshot_many_emails_and_many_names_under_shared_email_rehash" {
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 0u64
+    while i < 120u64 {
+        b.push_str("User ")
+        b.push_u64(i)
+        b.push_str(" <u")
+        b.push_u64(i)
+        b.push_str("@corp.example> <old")
+        b.push_u64(i)
+        b.push_str("@legacy.example>\n")
+
+        b.push_str("Shared ")
+        b.push_u64(i)
+        b.push_str(" <s")
+        b.push_u64(i)
+        b.push_str("@corp.example> Alias")
+        b.push_u64(i)
+        b.push_str(" <shared@corp.example>\n")
+        i += 1u64
+    }
+    let snap: Snapshot = Snapshot.from_bytes(b.view_of())
+    assert snap.email_count() == 121u64
+    assert snap.name_mapping_count() == 120u64
+    assert snap.entry_count() == 240u64
+
+    assert_resolved(snap, "any", "OLD0@legacy.example", "User 0", "u0@corp.example", true)
+    assert_resolved(snap, "any", "OLD119@LEGACY.EXAMPLE", "User 119", "u119@corp.example", true)
+    assert_resolved(snap, "alias0", "SHARED@corp.example", "Shared 0", "s0@corp.example", true)
+    assert_resolved(snap, "ALIAS119", "shared@corp.example", "Shared 119", "s119@corp.example", true)
+    assert_resolved(snap, "unknown", "shared@corp.example", "unknown", "shared@corp.example", false)
+}
+
+test "snapshot_resolve_str_utf8_and_invalid_utf8_error" {
+    let snap: Snapshot = Snapshot.from_bytes("Renée Müller <renee@corp.example> <r@old.example>\n")
+    let rs: ResolvedStr = snap.resolve_str("Old", "R@OLD.EXAMPLE")?
+    assert rs == ResolvedStr { name: "Renée Müller", email: "renee@corp.example", changed: true }
+
+    let unchanged: ResolvedStr = snap.resolve_str("Other", "other@corp.example")?
+    assert unchanged == ResolvedStr { name: "Other", email: "other@corp.example", changed: false }
+
+    // Non-UTF-8 mapped name causes `resolve_str` to fail cleanly with `ErrorKind.InvalidUtf8`.
+    let bad: std.bytes.Bytes = std.bytes.Bytes.new()
+    bad.push_str("Bad")
+    bad.push_byte(0xFFu8)
+    bad.push_str(" <bad@corp.example>\n")
+    let bad_snap: Snapshot = Snapshot.from_bytes(bad.view_of())
+    let got_utf8_err: bool = try {
+        let _ = bad_snap.resolve_str("any", "bad@corp.example")?
+        false
+    } catch {
+        MailmapError { kind, .. } => kind == .InvalidUtf8,
+    }
+    assert got_utf8_err
+}
+
+test "writer_canonical_all_five_forms_and_comments" {
+    let w: MailmapWriter = MailmapWriter.new()
+    w.comment("Generated mailmap")
+    w.comment("")
+    w.blank_line()
+    w.write_entry(Entry.change_name_by_email("Alice", "alice@corp.example"))
+    w.write_entry(Entry.change_email_by_email("bob@corp.example", "bob@old.example"))
+    w.write_entry(Entry.change_name_and_email_by_email("Carol", "carol@corp.example", "c@old.example"))
+    w.write_entry(Entry.change_name_and_email_by_name_and_email("Dave", "dave@corp.example", "D", "shared@corp.example"))
+    w.write_entry(Entry.change_email_by_name_and_email("eve@corp.example", "Eve", "shared@corp.example"))
+    w.write_entry(Entry.empty())
+
+    let txt: str = MailmapWriter.finish(move w)?
+    let expected: str = "# Generated mailmap\n#\n\nAlice <alice@corp.example>\n<bob@corp.example> <bob@old.example>\nCarol <carol@corp.example> <c@old.example>\nDave <dave@corp.example> D <shared@corp.example>\n<eve@corp.example> Eve <shared@corp.example>\n"
+    assert txt == expected
+}
+
+test "writer_to_mailmap_snapshot_round_trip" {
+    let doc: str = """
+# mixed forms + overrides
+Joe R. Developer <joe@example.com>
+Joe R. Developer <joe@example.com> Joe <bugs@example.com>
+Jane Doe <jane@example.com> <jane@laptop.(none)>
+<jane@example.com> Jane <Jane@ipad.(none)>
+Canonical <canon@example.com> <>
+"""
+    let s1: Snapshot = Snapshot.from_bytes(doc)
+    let serialized: str = to_mailmap_str(s1)?
+    let s2: Snapshot = Snapshot.parse_strict(serialized)?
+    assert s1 == s2
+    assert s1.entries() == s2.entries()
+    assert bytes_eq(to_mailmap(s1).view_of(), to_mailmap(s2).view_of())
+}
+
+test "writer_format_entry_into_and_buffer_too_small" {
+    let src: str = "Alice <alice@corp.example> A <old@corp.example>\n"
+    let ev: EntryView = parse_line_view(src, 1u64)?
+    let buf: [u8; 64] = [0u8; 64]
+    let n: u64 = format_entry_into(ev, src, mut buf)?
+    assert bytes_eq(buf[0u64..n], "Alice <alice@corp.example> A <old@corp.example>")
+
+    let tiny: [u8; 8] = [0u8; 8]
+    let too_small: bool = try {
+        let _ = format_entry_into(ev, src, mut tiny)?
+        false
+    } catch {
+        MailmapError { kind, .. } => kind == .BufferTooSmall,
+    }
+    assert too_small
+}
+
+test "writer_write_entry_view_matches_write_entry" {
+    let src: str = "  Renée   <renee@corp.example>   R   <r@old.example>  \n"
+    let it: EntryIter = EntryIter.new()
+    let .Some(ev) = it.next(src) else { assert false; return }
+
+    let w1: MailmapWriter = MailmapWriter.new()
+    w1.write_entry_view(ev, src)
+    let w2: MailmapWriter = MailmapWriter.new()
+    w2.write_entry(ev.to_owned(src))
+    assert bytes_eq(w1.as_bytes(), w2.as_bytes())
+    assert bytes_eq(w1.as_bytes(), "Renée <renee@corp.example> R <r@old.example>\n")
+}

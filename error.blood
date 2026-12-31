@@ -1,0 +1,330 @@
+/// Spans, structured parse/formatting errors, and zero-allocation ASCII/Unicode
+/// whitespace, case-folding, and hashing primitives for `git_mailmap`.
+namespace git_mailmap
+
+/// Sentinel value indicating an absent [[Span]] or empty hash-table slot.
+pub const NO_SPAN: u32 = 0xFFFF_FFFFu32
+pub const NO_IDX: u32 = 0xFFFF_FFFFu32
+
+/// Compact 8-byte `(start, len)` byte span into a source or arena buffer.
+///
+/// Uses `start == NO_SPAN` to distinguish an absent optional field from a valid
+/// empty slice (such as `old_email == ""` in `Proper Name <a@b.example> <>`).
+@derive(Copy, Eq, Show)
+pub struct Span {
+    pub start: u32
+    pub len: u32
+}
+
+/// Construct an absent [[Span]] sentinel.
+@inline(always)
+pub fn Span.none() -> Span {
+    Span { start: NO_SPAN, len: 0u32 }
+}
+
+/// Construct a present [[Span]] from byte offset and length.
+@inline(always)
+pub fn Span.new(start: u64, len: u64) -> Span {
+    Span { start: start.to_u32(), len: len.to_u32() }
+}
+
+/// Construct a present [[Span]] from half-open byte bounds `[start..end)`.
+@inline(always)
+pub fn Span.from_bounds(start: u64, end: u64) -> Span {
+    let n: u64 = if end >= start { end - start } else { 0u64 }
+    Span { start: start.to_u32(), len: n.to_u32() }
+}
+
+/// Return `true` when the span represents an absent field.
+@inline(always)
+pub fn Span.is_none(s: Span) -> bool {
+    s.start == NO_SPAN
+}
+
+/// Return `true` when the span points to a present slice (even if length 0).
+@inline(always)
+pub fn Span.is_some(s: Span) -> bool {
+    s.start != NO_SPAN
+}
+
+/// Return `true` when the span is absent or has byte length 0.
+@inline(always)
+pub fn Span.is_empty(s: Span) -> bool {
+    s.start == NO_SPAN || s.len == 0u32
+}
+
+/// Exclusive end byte offset (`0` if absent).
+@inline(always)
+pub fn Span.end(s: Span) -> u64 {
+    if s.start == NO_SPAN { 0u64 } else { s.start.to_u64() + s.len.to_u64() }
+}
+
+/// Shift a present span forward by `delta` bytes; absent spans stay absent.
+@inline(always)
+pub fn Span.offset(s: Span, delta: u32) -> Span {
+    if s.start == NO_SPAN {
+        s
+    } else {
+        Span { start: s.start + delta, len: s.len }
+    }
+}
+
+/// Borrow the byte slice referenced by `s` inside `buf` (empty slice if absent or out of range).
+@inline(always)
+pub fn Span.slice(s: Span, buf: [u8]) -> [u8] {
+    if s.start == NO_SPAN {
+        return buf[0u64..0u64]
+    }
+    let st: u64 = s.start.to_u64()
+    let en: u64 = st + s.len.to_u64()
+    if en <= buf.len() {
+        buf[st..en]
+    } else {
+        buf[0u64..0u64]
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Error Model (`ErrorKind`, `MailmapError`)
+// ---------------------------------------------------------------------------
+
+/// Classification of strict `.mailmap` parsing, UTF-8 conversion, or buffer errors.
+@derive(Copy, Eq, Show)
+pub enum ErrorKind {
+    /// Line contains no `<email>` delimiter at all (e.g. `"just a name"`).
+    MissingEmail
+    /// Opening `<` has no matching closing `>` on the same line.
+    MissingClosingBracket
+    /// First `<...>` email address is empty or contains only whitespace.
+    EmptyEmail
+    /// A single `<email>` appeared with neither a proper name nor a second `<commit-email>`.
+    MissingMappingTarget
+    /// Byte slice is not valid UTF-8 when converting to `str`.
+    InvalidUtf8
+    /// Caller-provided fixed output buffer is too small to hold the formatted entry.
+    BufferTooSmall
+}
+
+/// Zero-allocation structured error emitted by strict mailmap parsers and formatters.
+@derive(Copy, Eq, Show)
+pub struct MailmapError {
+    /// Machine-readable error classification.
+    pub kind: ErrorKind
+    /// 1-based physical line number where the error occurred (`0` if not line-based).
+    pub line: u64
+    /// Byte span of the offending trimmed line inside the input buffer.
+    pub span: Span
+}
+
+/// Construct a [[MailmapError]] with kind, 1-based line number, and offending line span.
+@inline(always)
+pub fn MailmapError.new(kind: ErrorKind, line: u64, span: Span) -> MailmapError {
+    MailmapError { kind: kind, line: line, span: span }
+}
+
+// ---------------------------------------------------------------------------
+// Zero-Allocation Whitespace, Case-Folding & Hashing Primitives
+// ---------------------------------------------------------------------------
+
+/// Return `true` if `b` is ASCII whitespace (`\t`, `\n`, `\v`, `\f`, `\r`, `' '`).
+@inline(always)
+pub fn is_ascii_ws(b: u8) -> bool {
+    b == 0x20u8 || (b >= 0x09u8 && b <= 0x0Du8)
+}
+
+/// Slow path for non-ASCII Unicode `White_Space` code points (`U+0085`, `U+00A0`,
+/// `U+1680`, `U+2000..=U+200A`, `U+2028`, `U+2029`, `U+202F`, `U+205F`, `U+3000`),
+/// matching `bstr::ByteSlice::trim` (`unicode` feature) bit-for-bit without failing on non-UTF-8.
+@inline
+priv fn non_ascii_ws_len(data: [u8], pos: u64, end: u64, b0: u8) -> u64 {
+    if b0 == 0xC2u8 {
+        if pos + 1u64 < end {
+            let b1: u8 = data[pos + 1u64]
+            if b1 == 0x85u8 || b1 == 0xA0u8 {
+                return 2u64
+            }
+        }
+        return 0u64
+    }
+    if pos + 2u64 >= end {
+        return 0u64
+    }
+    let b1: u8 = data[pos + 1u64]
+    let b2: u8 = data[pos + 2u64]
+    if b0 == 0xE1u8 {
+        if b1 == 0x9Au8 && b2 == 0x80u8 { 3u64 } else { 0u64 }
+    } else if b0 == 0xE2u8 {
+        if b1 == 0x80u8 {
+            if (b2 >= 0x80u8 && b2 <= 0x8Au8) || b2 == 0xA8u8 || b2 == 0xA9u8 || b2 == 0xAFu8 {
+                3u64
+            } else {
+                0u64
+            }
+        } else if b1 == 0x81u8 && b2 == 0x9Fu8 {
+            3u64
+        } else {
+            0u64
+        }
+    } else if b0 == 0xE3u8 {
+        if b1 == 0x80u8 && b2 == 0x80u8 { 3u64 } else { 0u64 }
+    } else {
+        0u64
+    }
+}
+
+/// Advance `pos` past leading ASCII and Unicode `White_Space` bytes within `data[pos..end)`.
+@inline
+pub fn skip_ws(data: [u8], pos: u64, end: u64) -> u64 {
+    let p: u64 = pos
+    while p < end {
+        let b: u8 = data[p]
+        if b == 0x20u8 || (b >= 0x09u8 && b <= 0x0Du8) {
+            p += 1u64
+        } else if b < 0x80u8 {
+            break
+        } else {
+            let w: u64 = non_ascii_ws_len(data, p, end, b)
+            if w == 0u64 {
+                break
+            }
+            p += w
+        }
+    }
+    p
+}
+
+/// Retreat `end` past trailing ASCII and Unicode `White_Space` bytes within `data[start..end)`.
+@inline
+pub fn trim_end_ws(data: [u8], start: u64, end: u64) -> u64 {
+    let e: u64 = end
+    while e > start {
+        let b: u8 = data[e - 1u64]
+        if b == 0x20u8 || (b >= 0x09u8 && b <= 0x0Du8) {
+            e -= 1u64
+        } else if b < 0x80u8 {
+            break
+        } else {
+            if e >= start + 2u64 && data[e - 2u64] == 0xC2u8 && (b == 0x85u8 || b == 0xA0u8) {
+                e -= 2u64
+            } else if e >= start + 3u64 {
+                let b0: u8 = data[e - 3u64]
+                let b1: u8 = data[e - 2u64]
+                let is_3ws: bool = (b0 == 0xE1u8 && b1 == 0x9Au8 && b == 0x80u8)
+                    || (b0 == 0xE2u8 && b1 == 0x80u8
+                        && ((b >= 0x80u8 && b <= 0x8Au8) || b == 0xA8u8 || b == 0xA9u8 || b == 0xAFu8))
+                    || (b0 == 0xE2u8 && b1 == 0x81u8 && b == 0x9Fu8)
+                    || (b0 == 0xE3u8 && b1 == 0x80u8 && b == 0x80u8)
+                if is_3ws {
+                    e -= 3u64
+                } else {
+                    break
+                }
+            } else {
+                break
+            }
+        }
+    }
+    e
+}
+
+/// Fold ASCII uppercase `A..=Z` (`0x41..=0x5A`) to lowercase `a..=z`, leaving all other bytes intact.
+@inline(always)
+pub fn ascii_to_lower(b: u8) -> u8 {
+    if b >= 0x41u8 && b <= 0x5Au8 { b + 32u8 } else { b }
+}
+
+/// Exact byte-for-byte slice equality (zero allocations).
+@inline(always)
+pub fn bytes_eq(a: [u8], b: [u8]) -> bool {
+    std.bytes.eq(a, b)
+}
+
+/// Copy a `[u8]` slice into a newly allocated `Vec<u8>`.
+pub fn clone_bytes(xs: [u8]) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(xs.len())
+    b.push_bytes(xs)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Zero-allocation ASCII case-insensitive equality on arbitrary byte slices
+/// (non-ASCII and non-UTF-8 bytes are compared verbatim, matching `gix-mailmap`).
+@inline
+pub fn eq_ignore_ascii_case(a: [u8], b: [u8]) -> bool {
+    let n: u64 = a.len()
+    if n != b.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let ca: u8 = a[i]
+        let cb: u8 = b[i]
+        if ca != cb && ascii_to_lower(ca) != ascii_to_lower(cb) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Zero-allocation ASCII case-insensitive lexicographical comparison on arbitrary byte slices
+/// (exact match for `gix_mailmap::snapshot::util::cmp_ignore_ascii_case`).
+@inline
+pub fn cmp_ignore_ascii_case(a: [u8], b: [u8]) -> Ordering {
+    let na: u64 = a.len()
+    let nb: u64 = b.len()
+    let lim: u64 = if na < nb { na } else { nb }
+    let i: u64 = 0u64
+    while i < lim {
+        let ca: u8 = ascii_to_lower(a[i])
+        let cb: u8 = ascii_to_lower(b[i])
+        if ca < cb {
+            return .Less
+        }
+        if ca > cb {
+            return .Greater
+        }
+        i += 1u64
+    }
+    if na < nb {
+        .Less
+    } else if na > nb {
+        .Greater
+    } else {
+        .Equal
+    }
+}
+
+/// Fast 64-bit ASCII case-insensitive hash (FNV-1a body + SplitMix64 avalanche finalizer, 0 allocs).
+@inline
+@overflow(wrap)
+pub fn hash_ci_bytes(bytes: [u8]) -> u64 {
+    let h: u64 = 0xcbf2_9ce4_8422_2325u64
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = ascii_to_lower(bytes[i])
+        h = (h ^ b.to_u64()) * 0x0100_0000_01b3u64
+        i += 1u64
+    }
+    // SplitMix64 finalizer for uniform low-bit distribution in power-of-two tables.
+    h = (h ^ (h >> 30u64)) * 0xbf58_476d_1ce4_e5b9u64
+    h = (h ^ (h >> 27u64)) * 0x94d0_49bb_1331_11ebu64
+    h ^ (h >> 31u64)
+}
+
+/// Fast 64-bit composite hash combining an `email_idx` and ASCII case-folded `name` bytes (0 allocs).
+@inline
+@overflow(wrap)
+pub fn hash_ci_pair(email_idx: u32, name: [u8]) -> u64 {
+    let h: u64 = (0xcbf2_9ce4_8422_2325u64 ^ email_idx.to_u64()) * 0x0100_0000_01b3u64
+    let n: u64 = name.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = ascii_to_lower(name[i])
+        h = (h ^ b.to_u64()) * 0x0100_0000_01b3u64
+        i += 1u64
+    }
+    h = (h ^ (h >> 30u64)) * 0xbf58_476d_1ce4_e5b9u64
+    h = (h ^ (h >> 27u64)) * 0x94d0_49bb_1331_11ebu64
+    h ^ (h >> 31u64)
+}

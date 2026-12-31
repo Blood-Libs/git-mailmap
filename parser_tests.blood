@@ -1,0 +1,322 @@
+/// Unit tests for streaming & owned `.mailmap` parsing (`EntryIter`, `parse_strict`,
+/// `parse_ignore_errors`, `parse_all_results`, `parse_line_view`), porting all official
+/// upstream `gix-mailmap 0.36.2` (`tests/mailmap/parse.rs`) vectors plus UTF-8, Unicode
+/// whitespace, non-UTF-8 byte, CRLF, and boundary edge cases.
+namespace git_mailmap
+
+priv fn parse_single(input: [u8]) -> Entry fails { MailmapError } {
+    let it: EntryIter = EntryIter.new()
+    let .Some(ev) = it.next_strict(input)? else {
+        fail MailmapError.new(.MissingEmail, 0u64, Span.none())
+    }
+    assert it.next_result(input).is_none()
+    ev.to_owned(input)
+}
+
+test "upstream_line_numbers_counted_correctly_in_invalid_txt" {
+    let input: str = "# comment\n\n<missing closing brace\n\njust a name"
+    let results: Vec<OwnedLineResult> = parse_all_results(input)
+    assert results.len() == 2u64
+
+    match results[0u64] {
+        .Invalid { error } => {
+            assert error.kind == .MissingClosingBracket
+            assert error.line == 3u64
+            assert bytes_eq(error.span.slice(input), "<missing closing brace")
+        },
+        .Entry { .. } => assert false,
+    }
+
+    match results[1u64] {
+        .Invalid { error } => {
+            assert error.kind == .MissingEmail
+            assert error.line == 5u64
+            assert bytes_eq(error.span.slice(input), "just a name")
+        },
+        .Entry { .. } => assert false,
+    }
+}
+
+test "upstream_typical_mailmap_all_forms" {
+    let input: str = """
+# from the mailmap docs
+
+Joe R. Developer <joe@example.com>
+Joe R. Developer <joe@example.com> Joe <bugs@example.com>
+
+Jane Doe <jane@example.com> <jane@laptop.(none)>
+Jane Doe <jane@example.com> <jane@desktop.(none)>
+Jane Doe <jane@example.com> Jane <bugs@example.com>
+<jane@example.com> Jane <Jane@ipad.(none)>
+"""
+    let actual: Vec<Entry> = parse_strict(input)?
+    assert actual.len() == 6u64
+    assert actual[0u64] == Entry.change_name_by_email("Joe R. Developer", "joe@example.com")
+    assert actual[1u64] == Entry.change_name_and_email_by_name_and_email(
+        "Joe R. Developer",
+        "joe@example.com",
+        "Joe",
+        "bugs@example.com",
+    )
+    assert actual[2u64] == Entry.change_name_and_email_by_email(
+        "Jane Doe",
+        "jane@example.com",
+        "jane@laptop.(none)",
+    )
+    assert actual[3u64] == Entry.change_name_and_email_by_email(
+        "Jane Doe",
+        "jane@example.com",
+        "jane@desktop.(none)",
+    )
+    assert actual[4u64] == Entry.change_name_and_email_by_name_and_email(
+        "Jane Doe",
+        "jane@example.com",
+        "Jane",
+        "bugs@example.com",
+    )
+    assert actual[5u64] == Entry.change_email_by_name_and_email(
+        "jane@example.com",
+        "Jane",
+        "Jane@ipad.(none)",
+    )
+}
+
+test "upstream_empty_lines_and_comments_ignored_and_indented_hash_is_name" {
+    assert parse_strict("# comment")?.len() == 0u64
+    assert parse_strict("\n\r\n\t\t   \n")?.len() == 0u64
+    assert parse_strict("")?.len() == 0u64
+    // Per `gix-mailmap 0.36.2`, leading whitespace before `#` counts as a name, not a comment.
+    assert parse_single(" # this is a name <email>")? == Entry.change_name_by_email("# this is a name", "email")
+}
+
+test "upstream_windows_crlf_and_unix_lf_and_adjacent_brackets" {
+    let input: str = "a <a@example.com>\n<b-new><b-old>\r\nc <c@example.com>"
+    let actual: Vec<Entry> = parse_strict(input)?
+    assert actual.len() == 3u64
+    assert actual[0u64] == Entry.change_name_by_email("a", "a@example.com")
+    assert actual[1u64] == Entry.change_email_by_email("b-new", "b-old")
+    assert actual[2u64] == Entry.change_name_by_email("c", "c@example.com")
+}
+
+test "upstream_valid_entries_with_spaces_and_tabs" {
+    assert parse_single(" \t proper name   <commit-email>")?
+        == Entry.change_name_by_email("proper name", "commit-email")
+    assert parse_single("  <proper email>   <commit-email>  \t ")?
+        == Entry.change_email_by_email("proper email", "commit-email")
+    assert parse_single("  proper name \t  <proper email> \t <commit-email>")?
+        == Entry.change_name_and_email_by_email("proper name", "proper email", "commit-email")
+    assert parse_single("<proper-email> commit name <commit-email>")?
+        == Entry.change_email_by_name_and_email("proper-email", "commit name", "commit-email")
+}
+
+test "upstream_trailing_content_and_inline_comments_after_mapping_ignored" {
+    assert parse_single("Canonical Name <canonical@example.com> <mapped@example.com> # secondary <ignored@example.com>")?
+        == Entry.change_name_and_email_by_email("Canonical Name", "canonical@example.com", "mapped@example.com")
+    assert parse_single("Canonical Name <canonical@example.com> <mapped@example.com> <ignored@example.com>")?
+        == Entry.change_name_and_email_by_email("Canonical Name", "canonical@example.com", "mapped@example.com")
+    assert parse_single("Canonical Name <mapped@example.com> Ignored Trailing Name")?
+        == Entry.change_name_by_email("Canonical Name", "mapped@example.com")
+    assert parse_single("Canonical Name <mapped@example.com> # inline note")?
+        == Entry.change_name_by_email("Canonical Name", "mapped@example.com")
+}
+
+test "upstream_malformed_second_email_is_ignored" {
+    assert parse_single("Canonical Name <mapped@example.com> Ignored <broken")?
+        == Entry.change_name_by_email("Canonical Name", "mapped@example.com")
+}
+
+test "upstream_second_email_may_be_empty" {
+    assert parse_single("Canonical Name <canonical@example.com> <>")?
+        == Entry.change_name_and_email_by_email("Canonical Name", "canonical@example.com", "")
+    assert parse_single("<canonical@example.com> <>")?
+        == Entry.change_email_by_email("canonical@example.com", "")
+    assert parse_single("Canonical Name <canonical@example.com> Old Name <   >")?
+        == Entry.change_name_and_email_by_name_and_email("Canonical Name", "canonical@example.com", "Old Name", "")
+}
+
+test "upstream_error_just_a_name" {
+    let err: MailmapError = try {
+        let _ = parse_single("just a name")?
+        MailmapError.new(.BufferTooSmall, 0u64, Span.none())
+    } catch {
+        MailmapError { kind, line, span } => MailmapError { kind, line, span },
+    }
+    assert err.kind == .MissingEmail
+    assert err.line == 1u64
+    assert bytes_eq(err.span.slice("just a name"), "just a name")
+}
+
+test "upstream_error_just_an_email" {
+    let cases: [str; 2] = ["<email>", "   \t  <email>"]
+    let i: u64 = 0u64
+    while i < 2u64 {
+        let line_s: str = cases[i]
+        let err: MailmapError = try {
+            let _ = parse_single(line_s)?
+            MailmapError.new(.BufferTooSmall, 0u64, Span.none())
+        } catch {
+            MailmapError { kind, line, span } => MailmapError { kind, line, span },
+        }
+        assert err.kind == .MissingMappingTarget
+        assert err.line == 1u64
+        assert bytes_eq(err.span.slice(line_s), "<email>")
+        i += 1u64
+    }
+}
+
+test "upstream_error_empty_or_unclosed_first_email" {
+    let e1: MailmapError = try {
+        let _ = parse_single("hello <")?
+        MailmapError.new(.BufferTooSmall, 0u64, Span.none())
+    } catch {
+        MailmapError { kind, line, span } => MailmapError { kind, line, span },
+    }
+    assert e1.kind == .MissingClosingBracket
+    assert e1.line == 1u64
+    assert bytes_eq(e1.span.slice("hello <"), "hello <")
+
+    let s2: str = "hello < \t"
+    let e2: MailmapError = try {
+        let _ = parse_single(s2)?
+        MailmapError.new(.BufferTooSmall, 0u64, Span.none())
+    } catch {
+        MailmapError { kind, line, span } => MailmapError { kind, line, span },
+    }
+    assert e2.kind == .MissingClosingBracket
+    assert e2.line == 1u64
+    assert bytes_eq(e2.span.slice(s2), "hello <")
+
+    let s3: str = "hello < \t\r >"
+    let e3: MailmapError = try {
+        let _ = parse_single(s3)?
+        MailmapError.new(.BufferTooSmall, 0u64, Span.none())
+    } catch {
+        MailmapError { kind, line, span } => MailmapError { kind, line, span },
+    }
+    assert e3.kind == .EmptyEmail
+    assert e3.line == 1u64
+    assert bytes_eq(e3.span.slice(s3), "hello < \t\r >")
+}
+
+test "parser_unicode_whitespace_trimming_matches_bstr" {
+    // NBSP (C2 A0), Em Space (E2 80 83), Ideographic Space (E3 80 80)
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_byte(0xC2u8)
+    b.push_byte(0xA0u8)
+    b.push_str("Alice Müller")
+    b.push_byte(0xE2u8)
+    b.push_byte(0x80u8)
+    b.push_byte(0x83u8)
+    b.push_str("<")
+    b.push_byte(0xE3u8)
+    b.push_byte(0x80u8)
+    b.push_byte(0x80u8)
+    b.push_str("alice@corp.example")
+    b.push_byte(0xC2u8)
+    b.push_byte(0xA0u8)
+    b.push_str(">")
+    b.push_byte(0xE3u8)
+    b.push_byte(0x80u8)
+    b.push_byte(0x80u8)
+    b.push_str("\n")
+
+    let entries: Vec<Entry> = parse_strict(b.view_of())?
+    assert entries.len() == 1u64
+    assert entries[0u64] == Entry.change_name_by_email("Alice Müller", "alice@corp.example")
+}
+
+test "parser_utf8_and_non_utf8_raw_bytes_preserved" {
+    let utf8_in: str = "Łukasz Żółć <lukasz@example.org> 田中太郎 <tanaka@legacy.example>\n"
+    let e_utf8: Entry = parse_single(utf8_in)?
+    assert e_utf8 == Entry.change_name_and_email_by_name_and_email(
+        "Łukasz Żółć",
+        "lukasz@example.org",
+        "田中太郎",
+        "tanaka@legacy.example",
+    )
+
+    // Non-UTF-8 raw bytes (0xFF inside old_name and old_email)
+    let raw: std.bytes.Bytes = std.bytes.Bytes.new()
+    raw.push_str("Byte <byte@example.com> B")
+    raw.push_byte(0xFFu8)
+    raw.push_str(" <old")
+    raw.push_byte(0xFEu8)
+    raw.push_str("@example.com>\n")
+    let parsed: Vec<Entry> = parse_strict(raw.view_of())?
+    assert parsed.len() == 1u64
+    let expected_on: [u8; 2] = [0x42u8, 0xFFu8]
+    assert parsed[0u64].old_name == .Some(clone_bytes(expected_on))
+    assert parsed[0u64].old_email.len() == 16u64
+    assert parsed[0u64].old_email[3u64] == 0xFEu8
+}
+
+test "parser_ignore_errors_skips_malformed_lines_and_keeps_valid_ones" {
+    let mixed: str = """
+# header
+bad line without angle brackets
+<lone@example.org>
+Alice <alice@example.org> <a@old.example>
+broken <unclosed
+<bob@example.org> <b@old.example>
+empty <   >
+Carol <carol@example.org> C <c@old.example>
+"""
+    let entries: Vec<Entry> = parse_ignore_errors(mixed)
+    assert entries.len() == 3u64
+    assert entries[0u64] == Entry.change_name_and_email_by_email("Alice", "alice@example.org", "a@old.example")
+    assert entries[1u64] == Entry.change_email_by_email("bob@example.org", "b@old.example")
+    assert entries[2u64] == Entry.change_name_and_email_by_name_and_email("Carol", "carol@example.org", "C", "c@old.example")
+}
+
+test "parser_entry_view_kind_classification_and_accessors" {
+    let doc: str = """
+N1 <e1@a.example>
+<p2@a.example> <e2@a.example>
+N3 <p3@a.example> <e3@a.example>
+N4 <p4@a.example> O4 <e4@a.example>
+<p5@a.example> O5 <e5@a.example>
+"""
+    let it: EntryIter = EntryIter.new()
+    let .Some(v1) = it.next(doc) else { assert false; return }
+    assert v1.kind == .ChangeNameByEmail
+    assert v1.line == 1u32
+    assert v1.has_mapping()
+    assert v1.new_name_bytes(doc).is_some()
+    assert v1.new_email_bytes(doc).is_none()
+    assert v1.old_name_bytes(doc).is_none()
+    assert bytes_eq(v1.old_email_bytes(doc), "e1@a.example")
+
+    let .Some(v2) = it.next(doc) else { assert false; return }
+    assert v2.kind == .ChangeEmailByEmail
+    assert v2.line == 2u32
+
+    let .Some(v3) = it.next(doc) else { assert false; return }
+    assert v3.kind == .ChangeNameAndEmailByEmail
+    assert v3.line == 3u32
+
+    let .Some(v4) = it.next(doc) else { assert false; return }
+    assert v4.kind == .ChangeNameAndEmailByNameAndEmail
+    assert v4.line == 4u32
+
+    let .Some(v5) = it.next(doc) else { assert false; return }
+    assert v5.kind == .ChangeEmailByNameAndEmail
+    assert v5.line == 5u32
+
+    assert it.next(doc).is_none()
+}
+
+test "parser_standalone_parse_line_view" {
+    let ev: EntryView = parse_line_view("  Proper <p@x.example> Old <o@x.example>\r\n", 42u64)?
+    assert ev.line == 42u32
+    assert ev.kind == .ChangeNameAndEmailByNameAndEmail
+    assert bytes_eq(ev.old_email_bytes("  Proper <p@x.example> Old <o@x.example>\r\n"), "o@x.example")
+
+    let err_empty: MailmapError = try {
+        let _ = parse_line_view("   \r\n", 7u64)?
+        MailmapError.new(.BufferTooSmall, 0u64, Span.none())
+    } catch {
+        MailmapError { kind, line, span } => MailmapError { kind, line, span },
+    }
+    assert err_empty.kind == .MissingEmail
+    assert err_empty.line == 7u64
+}

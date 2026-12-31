@@ -1,0 +1,861 @@
+/// Contiguous-arena, flat open-addressing `Snapshot` index and zero-allocation
+/// resolver (`try_resolve_view`, `resolve_view`) with full `gix-mailmap 0.36.2` parity.
+///
+/// Design highlights:
+/// - **Single contiguous byte arena (`std.bytes.Bytes`):** `Snapshot.from_bytes` copies the
+///   input once via `push_bytes` (`memcpy`), avoiding thousands of per-string heap allocations.
+/// - **O(1) case-insensitive lookup with 0 heap allocations:** two flat power-of-two
+///   open-addressing hash tables (`email_table`, `name_table`) over 40-byte `@derive(Copy)`
+///   `EmailRecord` / `NameRecord` descriptors; `try_resolve_view` and `resolve_view` are
+///   verified under `@budget(max_heap_allocs: 0)` in the Blood BIR VM.
+/// - **Exact `gix-mailmap 0.36.2` & `gitmailmap(5)` semantics:**
+///   - First-seen `old_email` and `old_name` casing is preserved.
+///   - Email-only updates perform partial field replacement (preserving untouched fields).
+///   - Name+email updates perform full replacement of `(new_name, new_email)` for that pair.
+///   - Specific `(old_name, old_email)` mappings take precedence over email-only mappings.
+///   - Matching an `old_email` with different ASCII casing normalizes the resolved email to
+///     the mailmap's `old_email` casing when no explicit `new_email` is set.
+///   - Entries with neither `new_name` nor `new_email` are ignored.
+namespace git_mailmap
+
+/// Compact 40-byte email-level record stored flat in `Snapshot.emails`.
+@derive(Copy, Eq, Show)
+priv struct EmailRecord {
+    pub old_email: Span
+    pub old_email_hash: u64
+    pub new_name: Span
+    pub new_email: Span
+    pub name_head: u32
+    pub name_count: u32
+}
+
+/// Compact 40-byte `(email_idx, old_name)` record stored flat in `Snapshot.names`.
+@derive(Copy, Eq, Show)
+priv struct NameRecord {
+    pub old_name: Span
+    pub old_name_hash: u64
+    pub new_name: Span
+    pub new_email: Span
+    pub email_idx: u32
+    pub next: u32
+}
+
+/// Accelerated, case-insensitive mailmap index supporting O(1) zero-allocation lookups,
+/// incremental multi-file merging, and canonical sorted enumeration.
+pub struct Snapshot {
+    priv arena: std.bytes.Bytes
+    priv emails: Vec<EmailRecord>
+    priv email_table: Vec<u32>
+    priv email_mask: u64
+    priv names: Vec<NameRecord>
+    priv name_table: Vec<u32>
+    priv name_mask: u64
+}
+
+/// Smallest power of two >= `n` (at least 16).
+@inline
+priv fn next_pow2(n: u64) -> u64 {
+    let p: u64 = 16u64
+    while p < n {
+        p = p << 1u64
+    }
+    p
+}
+
+/// Compare two optional arena spans for exact byte equality.
+@inline
+priv fn span_opt_eq(arena_a: [u8], sa: Span, arena_b: [u8], sb: Span) -> bool {
+    if sa.is_none() {
+        return sb.is_none()
+    }
+    if sb.is_none() {
+        return false
+    }
+    bytes_eq(sa.slice(arena_a), sb.slice(arena_b))
+}
+
+/// Construct an empty [[Snapshot]] (0 heap allocations).
+pub fn Snapshot.new() -> Snapshot {
+    Snapshot {
+        arena: std.bytes.Bytes.new(),
+        emails: Vec.new<EmailRecord>(),
+        email_table: Vec.new<u32>(),
+        email_mask: 0u64,
+        names: Vec.new<NameRecord>(),
+        name_table: Vec.new<u32>(),
+        name_mask: 0u64,
+    }
+}
+
+/// Construct a pre-sized [[Snapshot]] suitable for bulk loading `buf_len` bytes.
+priv fn Snapshot.with_estimates(buf_len: u64) -> Snapshot {
+    if buf_len == 0u64 {
+        return Snapshot.new()
+    }
+    let est_emails: u64 = buf_len / 52u64
+    let clamped_emails: u64 = if est_emails < 8u64 {
+        8u64
+    } else if est_emails > 16384u64 {
+        16384u64
+    } else {
+        est_emails
+    }
+    let et_cap: u64 = next_pow2(clamped_emails * 2u64)
+
+    let names_cap: u64 = if buf_len >= 256u64 {
+        let en: u64 = buf_len / 140u64
+        if en < 8u64 {
+            8u64
+        } else if en > 8192u64 {
+            8192u64
+        } else {
+            en
+        }
+    } else {
+        0u64
+    }
+    let nt_cap: u64 = if names_cap > 0u64 { next_pow2(names_cap * 2u64) } else { 0u64 }
+    let nt: Vec<u32> = if nt_cap > 0u64 {
+        Vec.filled<u32>(nt_cap, NO_IDX)
+    } else {
+        Vec.new<u32>()
+    }
+
+    Snapshot {
+        arena: std.bytes.Bytes.with_capacity(buf_len),
+        emails: Vec.with_capacity<EmailRecord>(clamped_emails),
+        email_table: Vec.filled<u32>(et_cap, NO_IDX),
+        email_mask: et_cap - 1u64,
+        names: Vec.with_capacity<NameRecord>(names_cap),
+        name_table: nt,
+        name_mask: if nt_cap > 0u64 { nt_cap - 1u64 } else { 0u64 },
+    }
+}
+
+/// Build a [[Snapshot]] from raw `.mailmap` bytes, silently ignoring malformed lines
+/// (exact parity with `git` and `gix_mailmap::Snapshot::from_bytes`).
+pub fn Snapshot.from_bytes(buf: [u8]) -> Snapshot {
+    if buf.len() == 0u64 {
+        return Snapshot.new()
+    }
+    let s: Snapshot = Snapshot.with_estimates(buf.len())
+    s.merge_bytes(buf)
+    s
+}
+
+/// Idiomatic alias for [[Snapshot.from_bytes]].
+pub fn Snapshot.parse(buf: [u8]) -> Snapshot {
+    Snapshot.from_bytes(buf)
+}
+
+/// Build a [[Snapshot]] from raw `.mailmap` bytes, failing on the first malformed line.
+pub fn Snapshot.parse_strict(buf: [u8]) -> Snapshot fails { MailmapError } {
+    if buf.len() == 0u64 {
+        return Snapshot.new()
+    }
+    let s: Snapshot = Snapshot.with_estimates(buf.len())
+    s.merge_bytes_strict(buf)?
+    s
+}
+
+/// Build a [[Snapshot]] from an existing slice of owned [[Entry]] records, ignoring
+/// entries with neither `new_name` nor `new_email` (exact parity with `gix_mailmap::Snapshot::new`).
+pub fn Snapshot.from_entries(entries: [Entry]) -> Snapshot {
+    let s: Snapshot = Snapshot.new()
+    s.merge_entries(entries)
+    s
+}
+
+/// Double `email_table` capacity and re-insert all existing `emails` using cached hashes.
+priv fn Snapshot.grow_email_table(mut s: Snapshot) {
+    let old_cap: u64 = s.email_table.len()
+    let new_cap: u64 = if old_cap == 0u64 { 16u64 } else { old_cap << 1u64 }
+    let mask: u64 = new_cap - 1u64
+    let tbl: Vec<u32> = Vec.filled<u32>(new_cap, NO_IDX)
+    let n: u64 = s.emails.len()
+    let i: u64 = 0u64
+    while i < n {
+        let slot: u64 = s.emails[i].old_email_hash & mask
+        while tbl[slot] != NO_IDX {
+            slot = (slot + 1u64) & mask
+        }
+        tbl[slot] = i.to_u32()
+        i += 1u64
+    }
+    s.email_table = move tbl
+    s.email_mask = mask
+}
+
+/// Double `name_table` capacity and re-insert all existing `names` using cached hashes.
+priv fn Snapshot.grow_name_table(mut s: Snapshot) {
+    let old_cap: u64 = s.name_table.len()
+    let new_cap: u64 = if old_cap == 0u64 { 16u64 } else { old_cap << 1u64 }
+    let mask: u64 = new_cap - 1u64
+    let tbl: Vec<u32> = Vec.filled<u32>(new_cap, NO_IDX)
+    let n: u64 = s.names.len()
+    let i: u64 = 0u64
+    while i < n {
+        let slot: u64 = s.names[i].old_name_hash & mask
+        while tbl[slot] != NO_IDX {
+            slot = (slot + 1u64) & mask
+        }
+        tbl[slot] = i.to_u32()
+        i += 1u64
+    }
+    s.name_table = move tbl
+    s.name_mask = mask
+}
+
+/// Look up `email` (ASCII case-insensitive) inside `email_table`; returns index or `NO_IDX`.
+@inline
+priv fn Snapshot.find_email_idx(s: Snapshot, email: [u8], h: u64) -> u32 {
+    if s.email_table.len() == 0u64 {
+        return NO_IDX
+    }
+    let arena_bs: [u8] = s.arena.view_of()
+    let mask: u64 = s.email_mask
+    let slot: u64 = h & mask
+    loop {
+        let idx: u32 = s.email_table[slot]
+        if idx == NO_IDX {
+            return NO_IDX
+        }
+        let rec: EmailRecord = s.emails[idx.to_u64()]
+        if rec.old_email_hash == h && eq_ignore_ascii_case(rec.old_email.slice(arena_bs), email) {
+            return idx
+        }
+        slot = (slot + 1u64) & mask
+    }
+}
+
+/// Look up `(email_idx, name)` (ASCII case-insensitive) inside `name_table`; returns index or `NO_IDX`.
+@inline
+priv fn Snapshot.find_name_idx(s: Snapshot, email_idx: u32, name: [u8], h: u64) -> u32 {
+    if s.name_table.len() == 0u64 {
+        return NO_IDX
+    }
+    let arena_bs: [u8] = s.arena.view_of()
+    let mask: u64 = s.name_mask
+    let slot: u64 = h & mask
+    loop {
+        let idx: u32 = s.name_table[slot]
+        if idx == NO_IDX {
+            return NO_IDX
+        }
+        let rec: NameRecord = s.names[idx.to_u64()]
+        if rec.email_idx == email_idx
+            && rec.old_name_hash == h
+            && eq_ignore_ascii_case(rec.old_name.slice(arena_bs), name)
+        {
+            return idx
+        }
+        slot = (slot + 1u64) & mask
+    }
+}
+
+/// Append a byte slice into `s.arena` and return its [[Span]].
+@inline
+priv fn Snapshot.intern_bytes(mut s: Snapshot, xs: [u8]) -> Span {
+    let start: u64 = s.arena.len()
+    s.arena.push_bytes(xs)
+    Span.new(start, xs.len())
+}
+
+/// Insert a single entry whose spans already reside in `s.arena`, preserving exact
+/// `gix-mailmap 0.36.2` partial/full overwrite and first-seen casing semantics.
+priv fn Snapshot.insert_arena_spans(
+    mut s: Snapshot,
+    new_name: Span,
+    new_email: Span,
+    old_name: Span,
+    old_email: Span,
+) {
+    if new_name.is_none() && new_email.is_none() {
+        return
+    }
+
+    let eh: u64 = hash_ci_bytes(old_email.slice(s.arena.view_of()))
+    let email_idx: u32 = s.find_email_idx(old_email.slice(s.arena.view_of()), eh)
+
+    if email_idx == NO_IDX {
+        if s.email_table.len() == 0u64 || (s.emails.len() + 1u64) * 2u64 > s.email_table.len() {
+            s.grow_email_table()
+        }
+        let new_eidx: u32 = s.emails.len().to_u32()
+        let rec_nn: Span = if old_name.is_none() { new_name } else { Span.none() }
+        let rec_ne: Span = if old_name.is_none() { new_email } else { Span.none() }
+        s.emails.push(EmailRecord {
+            old_email: old_email,
+            old_email_hash: eh,
+            new_name: rec_nn,
+            new_email: rec_ne,
+            name_head: NO_IDX,
+            name_count: 0u32,
+        })
+        let slot: u64 = eh & s.email_mask
+        while s.email_table[slot] != NO_IDX {
+            slot = (slot + 1u64) & s.email_mask
+        }
+        s.email_table[slot] = new_eidx
+        email_idx = new_eidx
+    } else if old_name.is_none() {
+        // Email-only mappings perform partial field updates, keeping untouched fields and
+        // preserving the first-seen `old_email` casing.
+        let rec: EmailRecord = s.emails[email_idx.to_u64()]
+        let upd_nn: Span = if new_name.is_some() { new_name } else { rec.new_name }
+        let upd_ne: Span = if new_email.is_some() { new_email } else { rec.new_email }
+        s.emails[email_idx.to_u64()] = EmailRecord {
+            old_email: rec.old_email,
+            old_email_hash: rec.old_email_hash,
+            new_name: upd_nn,
+            new_email: upd_ne,
+            name_head: rec.name_head,
+            name_count: rec.name_count,
+        }
+        return
+    }
+
+    if old_name.is_none() {
+        return
+    }
+
+    // Name+email mapping: full replacement of `(new_name, new_email)` on collision,
+    // preserving first-seen `old_name` casing.
+    let nh: u64 = hash_ci_pair(email_idx, old_name.slice(s.arena.view_of()))
+    let name_idx: u32 = s.find_name_idx(email_idx, old_name.slice(s.arena.view_of()), nh)
+    if name_idx != NO_IDX {
+        let nrec: NameRecord = s.names[name_idx.to_u64()]
+        s.names[name_idx.to_u64()] = NameRecord {
+            old_name: nrec.old_name,
+            old_name_hash: nrec.old_name_hash,
+            new_name: new_name,
+            new_email: new_email,
+            email_idx: nrec.email_idx,
+            next: nrec.next,
+        }
+        return
+    }
+
+    if s.name_table.len() == 0u64 || (s.names.len() + 1u64) * 2u64 > s.name_table.len() {
+        s.grow_name_table()
+    }
+    let new_nidx: u32 = s.names.len().to_u32()
+    let erec: EmailRecord = s.emails[email_idx.to_u64()]
+    s.names.push(NameRecord {
+        old_name: old_name,
+        old_name_hash: nh,
+        new_name: new_name,
+        new_email: new_email,
+        email_idx: email_idx,
+        next: erec.name_head,
+    })
+    s.emails[email_idx.to_u64()] = EmailRecord {
+        old_email: erec.old_email,
+        old_email_hash: erec.old_email_hash,
+        new_name: erec.new_name,
+        new_email: erec.new_email,
+        name_head: new_nidx,
+        name_count: erec.name_count + 1u32,
+    }
+    let nslot: u64 = nh & s.name_mask
+    while s.name_table[nslot] != NO_IDX {
+        nslot = (nslot + 1u64) & s.name_mask
+    }
+    s.name_table[nslot] = new_nidx
+}
+
+/// Merge all valid entries from raw `.mailmap` bytes into `s`, ignoring malformed lines.
+///
+/// Copies `buf` into `s.arena` in a single contiguous `push_bytes` and streams entries
+/// directly with `EntryIter`.
+pub fn Snapshot.merge_bytes(mut s: Snapshot, buf: [u8]) {
+    if buf.len() == 0u64 {
+        return
+    }
+    let base: u32 = s.arena.len().to_u32()
+    s.arena.push_bytes(buf)
+    let it: EntryIter = EntryIter.new()
+    loop {
+        let .Some(ev) = it.next(buf) else { break }
+        s.insert_arena_spans(
+            ev.new_name.offset(base),
+            ev.new_email.offset(base),
+            ev.old_name.offset(base),
+            ev.old_email.offset(base),
+        )
+    }
+}
+
+/// Merge all entries from raw `.mailmap` bytes into `s`, failing on the first malformed line.
+///
+/// Validates all lines before mutating `s` so errors leave `s` untouched.
+pub fn Snapshot.merge_bytes_strict(mut s: Snapshot, buf: [u8]) fails { MailmapError } {
+    if buf.len() == 0u64 {
+        return
+    }
+    // Pre-validate with zero heap allocations so strict errors are atomic.
+    let chk: EntryIter = EntryIter.new()
+    loop {
+        let .Some(_) = chk.next_strict(buf)? else { break }
+    }
+    s.merge_bytes(buf)
+}
+
+/// Merge an array/slice of owned [[Entry]] records into `s`, overwriting colliding rules
+/// according to `gix-mailmap 0.36.2` precedence.
+pub fn Snapshot.merge_entries(mut s: Snapshot, entries: [Entry]) {
+    let n: u64 = entries.len()
+    let i: u64 = 0u64
+    while i < n {
+        let e: view Entry = entries[i]
+        if e.new_name.is_some() || e.new_email.is_some() {
+            let nn: Span = match e.new_name {
+                .Some(v) => s.intern_bytes(v.view_of()),
+                .None => Span.none(),
+            }
+            let ne: Span = match e.new_email {
+                .Some(v) => s.intern_bytes(v.view_of()),
+                .None => Span.none(),
+            }
+            let on: Span = match e.old_name {
+                .Some(v) => s.intern_bytes(v.view_of()),
+                .None => Span.none(),
+            }
+            let oe: Span = s.intern_bytes(e.old_email.view_of())
+            s.insert_arena_spans(nn, ne, on, oe)
+        }
+        i += 1u64
+    }
+}
+
+/// Merge another [[Snapshot]] (`other`) into `s`, with `other`'s mappings overriding `s`.
+pub fn Snapshot.merge(mut s: Snapshot, other: Snapshot) {
+    let other_arena: [u8] = other.arena.view_of()
+    let ec: u64 = other.emails.len()
+    let i: u64 = 0u64
+    while i < ec {
+        let rec: EmailRecord = other.emails[i]
+        let oe: Span = s.intern_bytes(rec.old_email.slice(other_arena))
+        if rec.new_name.is_some() || rec.new_email.is_some() {
+            let nn: Span = if rec.new_name.is_some() {
+                s.intern_bytes(rec.new_name.slice(other_arena))
+            } else {
+                Span.none()
+            }
+            let ne: Span = if rec.new_email.is_some() {
+                s.intern_bytes(rec.new_email.slice(other_arena))
+            } else {
+                Span.none()
+            }
+            s.insert_arena_spans(nn, ne, Span.none(), oe)
+        }
+        let nidx: u32 = rec.name_head
+        while nidx != NO_IDX {
+            let nrec: NameRecord = other.names[nidx.to_u64()]
+            let on: Span = s.intern_bytes(nrec.old_name.slice(other_arena))
+            let nn: Span = if nrec.new_name.is_some() {
+                s.intern_bytes(nrec.new_name.slice(other_arena))
+            } else {
+                Span.none()
+            }
+            let ne: Span = if nrec.new_email.is_some() {
+                s.intern_bytes(nrec.new_email.slice(other_arena))
+            } else {
+                Span.none()
+            }
+            s.insert_arena_spans(nn, ne, on, oe)
+            nidx = nrec.next
+        }
+        i += 1u64
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Introspection & Zero-Allocation Resolution (`@budget(max_heap_allocs: 0)`)
+// ---------------------------------------------------------------------------
+
+/// Return `true` when the snapshot contains no mailmap mappings.
+@inline(always)
+pub fn Snapshot.is_empty(s: Snapshot) -> bool {
+    s.emails.len() == 0u64
+}
+
+/// Number of distinct case-insensitive `old_email` buckets indexed.
+@inline(always)
+pub fn Snapshot.email_count(s: Snapshot) -> u64 {
+    s.emails.len()
+}
+
+/// Number of distinct `(old_name, old_email)` name-specific rules indexed.
+@inline(always)
+pub fn Snapshot.name_mapping_count(s: Snapshot) -> u64 {
+    s.names.len()
+}
+
+/// Total number of logical entries yielded by [[Snapshot.entries]]
+/// (matches `gix_mailmap::Snapshot::iter().count()`).
+pub fn Snapshot.entry_count(s: Snapshot) -> u64 {
+    let total: u64 = s.names.len()
+    let n: u64 = s.emails.len()
+    let i: u64 = 0u64
+    while i < n {
+        let rec: EmailRecord = s.emails[i]
+        if rec.new_name.is_some() || rec.new_email.is_some() {
+            total += 1u64
+        }
+        i += 1u64
+    }
+    total
+}
+
+/// Borrow the byte slice referenced by a [[Span]] returned from `try_resolve_view` / `resolve_view`
+/// with **0 heap allocations**.
+@inline(always)
+pub fn Snapshot.span_bytes(s: Snapshot, sp: Span) -> [u8] {
+    sp.slice(s.arena.view_of())
+}
+
+/// Try to resolve `(name, email)` against `s` with **0 heap allocations**
+/// (`@budget(max_heap_allocs: 0)` proven in the Blood BIR VM).
+///
+/// Exact parity with `gix_mailmap::Snapshot::try_resolve_ref`:
+/// - Matches `email` ASCII case-insensitively.
+/// - Prefers a matching `(name, email)` rule over the email-only rule.
+/// - Normalizes `email` casing to the mailmap's `old_email` when no explicit `new_email`
+///   is set and the input `email` differs in casing.
+/// - Returns `.None` when neither name nor email changes.
+@inline
+pub fn Snapshot.try_resolve_view(s: Snapshot, name: [u8], email: [u8]) -> Option<ResolvedView> {
+    if s.email_table.len() == 0u64 {
+        return .None
+    }
+    let eh: u64 = hash_ci_bytes(email)
+    let email_idx: u32 = s.find_email_idx(email, eh)
+    if email_idx == NO_IDX {
+        return .None
+    }
+    let rec: EmailRecord = s.emails[email_idx.to_u64()]
+
+    let cand_name: Span = rec.new_name
+    let cand_email: Span = rec.new_email
+    if rec.name_count > 0u32 {
+        let nh: u64 = hash_ci_pair(email_idx, name)
+        let name_idx: u32 = s.find_name_idx(email_idx, name, nh)
+        if name_idx != NO_IDX {
+            let nrec: NameRecord = s.names[name_idx.to_u64()]
+            cand_name = nrec.new_name
+            cand_email = nrec.new_email
+        }
+    }
+
+    let eff_email: Span = if cand_email.is_some() {
+        cand_email
+    } else if !bytes_eq(rec.old_email.slice(s.arena.view_of()), email) {
+        rec.old_email
+    } else {
+        Span.none()
+    }
+
+    if eff_email.is_none() && cand_name.is_none() {
+        .None
+    } else {
+        .Some(ResolvedView { name: cand_name, email: eff_email })
+    }
+}
+
+/// Resolve `(name, email)` against `s` with **0 heap allocations**, returning
+/// `ResolvedView.unchanged()` when no mapping or email case-normalization applies.
+@inline
+pub fn Snapshot.resolve_view(s: Snapshot, name: [u8], email: [u8]) -> ResolvedView {
+    match s.try_resolve_view(name, email) {
+        .Some(rv) => rv,
+        .None => ResolvedView.unchanged(),
+    }
+}
+
+/// Try to resolve `(name, email)` into an owned [[ResolvedIdentity]], returning `.None`
+/// if no mapping or email normalization applies (matches `gix_mailmap::Snapshot::try_resolve`).
+pub fn Snapshot.try_resolve(s: Snapshot, name: [u8], email: [u8]) -> Option<ResolvedIdentity> {
+    let .Some(rv) = s.try_resolve_view(name, email) else {
+        return .None
+    }
+    let out_name: [u8] = if rv.name.is_some() { s.span_bytes(rv.name) } else { name }
+    let out_email: [u8] = if rv.email.is_some() { s.span_bytes(rv.email) } else { email }
+    .Some(ResolvedIdentity.from_bytes(out_name, out_email, true))
+}
+
+/// Resolve `(name, email)` into an owned [[ResolvedIdentity]], returning the original bytes
+/// with `changed: false` when no mapping applies (matches `gix_mailmap::Snapshot::resolve` /
+/// `resolve_cow`).
+pub fn Snapshot.resolve(s: Snapshot, name: [u8], email: [u8]) -> ResolvedIdentity {
+    if s.try_resolve_view(name, email) is .Some(rv) {
+        let out_name: [u8] = if rv.name.is_some() { s.span_bytes(rv.name) } else { name }
+        let out_email: [u8] = if rv.email.is_some() { s.span_bytes(rv.email) } else { email }
+        ResolvedIdentity.from_bytes(out_name, out_email, true)
+    } else {
+        ResolvedIdentity.from_bytes(name, email, false)
+    }
+}
+
+/// Resolve UTF-8 `(name, email)` strings into an owned [[ResolvedStr]], failing with
+/// `ErrorKind.InvalidUtf8` if a mapped mailmap entry contains non-UTF-8 bytes.
+pub fn Snapshot.resolve_str(s: Snapshot, name: str, email: str) -> ResolvedStr fails { MailmapError } {
+    let id: ResolvedIdentity = s.resolve(name, email)
+    let rname: str = id.name_str()?
+    let remail: str = id.email_str()?
+    ResolvedStr { name: rname, email: remail, changed: id.changed }
+}
+
+// ---------------------------------------------------------------------------
+// Canonical Sorted Enumeration (`Snapshot.entries`) & Structural `std.Eq`
+// ---------------------------------------------------------------------------
+
+/// In-place heapsort of `idxs` comparing `emails[idx].old_email` via `cmp_ignore_ascii_case`.
+priv fn sort_email_indices(arena: [u8], emails: [EmailRecord], mut idxs: Vec<u32>) {
+    let n: u64 = idxs.len()
+    if n <= 1u64 {
+        return
+    }
+    // Build max-heap.
+    let start: u64 = n / 2u64
+    while start > 0u64 {
+        start -= 1u64
+        sift_down_email(arena, emails, mut idxs, start, n)
+    }
+    // Extract elements from max-heap.
+    let end: u64 = n
+    while end > 1u64 {
+        end -= 1u64
+        let tmp: u32 = idxs[0u64]
+        idxs[0u64] = idxs[end]
+        idxs[end] = tmp
+        sift_down_email(arena, emails, mut idxs, 0u64, end)
+    }
+}
+
+priv fn sift_down_email(
+    arena: [u8],
+    emails: [EmailRecord],
+    mut idxs: Vec<u32>,
+    root0: u64,
+    end: u64,
+) {
+    let root: u64 = root0
+    loop {
+        let child: u64 = root * 2u64 + 1u64
+        if child >= end {
+            break
+        }
+        let swap: u64 = root
+        let r_bytes: [u8] = emails[idxs[swap].to_u64()].old_email.slice(arena)
+        let c_bytes: [u8] = emails[idxs[child].to_u64()].old_email.slice(arena)
+        if cmp_ignore_ascii_case(r_bytes, c_bytes) == .Less {
+            swap = child
+        }
+        let right: u64 = child + 1u64
+        if right < end {
+            let s_bytes: [u8] = emails[idxs[swap].to_u64()].old_email.slice(arena)
+            let rt_bytes: [u8] = emails[idxs[right].to_u64()].old_email.slice(arena)
+            if cmp_ignore_ascii_case(s_bytes, rt_bytes) == .Less {
+                swap = right
+            }
+        }
+        if swap == root {
+            break
+        }
+        let tmp: u32 = idxs[root]
+        idxs[root] = idxs[swap]
+        idxs[swap] = tmp
+        root = swap
+    }
+}
+
+/// In-place heapsort of `idxs` comparing `names[idx].old_name` via `cmp_ignore_ascii_case`.
+priv fn sort_name_indices(arena: [u8], names: [NameRecord], mut idxs: Vec<u32>) {
+    let n: u64 = idxs.len()
+    if n <= 1u64 {
+        return
+    }
+    let start: u64 = n / 2u64
+    while start > 0u64 {
+        start -= 1u64
+        sift_down_name(arena, names, mut idxs, start, n)
+    }
+    let end: u64 = n
+    while end > 1u64 {
+        end -= 1u64
+        let tmp: u32 = idxs[0u64]
+        idxs[0u64] = idxs[end]
+        idxs[end] = tmp
+        sift_down_name(arena, names, mut idxs, 0u64, end)
+    }
+}
+
+priv fn sift_down_name(
+    arena: [u8],
+    names: [NameRecord],
+    mut idxs: Vec<u32>,
+    root0: u64,
+    end: u64,
+) {
+    let root: u64 = root0
+    loop {
+        let child: u64 = root * 2u64 + 1u64
+        if child >= end {
+            break
+        }
+        let swap: u64 = root
+        let r_bytes: [u8] = names[idxs[swap].to_u64()].old_name.slice(arena)
+        let c_bytes: [u8] = names[idxs[child].to_u64()].old_name.slice(arena)
+        if cmp_ignore_ascii_case(r_bytes, c_bytes) == .Less {
+            swap = child
+        }
+        let right: u64 = child + 1u64
+        if right < end {
+            let s_bytes: [u8] = names[idxs[swap].to_u64()].old_name.slice(arena)
+            let rt_bytes: [u8] = names[idxs[right].to_u64()].old_name.slice(arena)
+            if cmp_ignore_ascii_case(s_bytes, rt_bytes) == .Less {
+                swap = right
+            }
+        }
+        if swap == root {
+            break
+        }
+        let tmp: u32 = idxs[root]
+        idxs[root] = idxs[swap]
+        idxs[swap] = tmp
+        root = swap
+    }
+}
+
+/// Return all active entries explicitly ordered by `(old_email, old_name)` using ASCII
+/// case-insensitive order (email-only entry first, followed by name-specific entries),
+/// matching `gix_mailmap::Snapshot::entries()` bit-for-bit.
+pub fn Snapshot.entries(s: Snapshot) -> Vec<Entry> {
+    let ec: u64 = s.emails.len()
+    let out: Vec<Entry> = Vec.with_capacity<Entry>(s.entry_count())
+    if ec == 0u64 {
+        return out
+    }
+    let arena_bs: [u8] = s.arena.view_of()
+    let e_idxs: Vec<u32> = Vec.with_capacity<u32>(ec)
+    let i: u64 = 0u64
+    while i < ec {
+        e_idxs.push(i.to_u32())
+        i += 1u64
+    }
+    sort_email_indices(arena_bs, s.emails.view_of(), mut e_idxs)
+
+    let k: u64 = 0u64
+    while k < ec {
+        let rec: EmailRecord = s.emails[e_idxs[k].to_u64()]
+        let oe_slice: [u8] = rec.old_email.slice(arena_bs)
+        if rec.new_name.is_some() || rec.new_email.is_some() {
+            let nn: Option<Vec<u8>> = if rec.new_name.is_some() {
+                .Some(clone_bytes(rec.new_name.slice(arena_bs)))
+            } else {
+                .None
+            }
+            let ne: Option<Vec<u8>> = if rec.new_email.is_some() {
+                .Some(clone_bytes(rec.new_email.slice(arena_bs)))
+            } else {
+                .None
+            }
+            out.push(Entry {
+                new_name: nn,
+                new_email: ne,
+                old_name: .None,
+                old_email: clone_bytes(oe_slice),
+            })
+        }
+        if rec.name_count > 0u32 {
+            let n_idxs: Vec<u32> = Vec.with_capacity<u32>(rec.name_count.to_u64())
+            let cur: u32 = rec.name_head
+            while cur != NO_IDX {
+                n_idxs.push(cur)
+                cur = s.names[cur.to_u64()].next
+            }
+            sort_name_indices(arena_bs, s.names.view_of(), mut n_idxs)
+            let j: u64 = 0u64
+            let nc: u64 = n_idxs.len()
+            while j < nc {
+                let nrec: NameRecord = s.names[n_idxs[j].to_u64()]
+                let nn: Option<Vec<u8>> = if nrec.new_name.is_some() {
+                    .Some(clone_bytes(nrec.new_name.slice(arena_bs)))
+                } else {
+                    .None
+                }
+                let ne: Option<Vec<u8>> = if nrec.new_email.is_some() {
+                    .Some(clone_bytes(nrec.new_email.slice(arena_bs)))
+                } else {
+                    .None
+                }
+                out.push(Entry {
+                    new_name: nn,
+                    new_email: ne,
+                    old_name: .Some(clone_bytes(nrec.old_name.slice(arena_bs))),
+                    old_email: clone_bytes(oe_slice),
+                })
+                j += 1u64
+            }
+        }
+        k += 1u64
+    }
+    out
+}
+
+impl std.Eq for Snapshot {
+    fn eq(a: Self, b: Self) -> bool {
+        if a.emails.len() != b.emails.len() || a.names.len() != b.names.len() {
+            return false
+        }
+        let arena_a: [u8] = a.arena.view_of()
+        let arena_b: [u8] = b.arena.view_of()
+        let n: u64 = a.emails.len()
+        let i: u64 = 0u64
+        while i < n {
+            let ea: EmailRecord = a.emails[i]
+            let oe_a: [u8] = ea.old_email.slice(arena_a)
+            let b_eidx: u32 = b.find_email_idx(oe_a, ea.old_email_hash)
+            if b_eidx == NO_IDX {
+                return false
+            }
+            let eb: EmailRecord = b.emails[b_eidx.to_u64()]
+            if !bytes_eq(oe_a, eb.old_email.slice(arena_b)) {
+                return false
+            }
+            if !span_opt_eq(arena_a, ea.new_name, arena_b, eb.new_name) {
+                return false
+            }
+            if !span_opt_eq(arena_a, ea.new_email, arena_b, eb.new_email) {
+                return false
+            }
+            if ea.name_count != eb.name_count {
+                return false
+            }
+            let cur: u32 = ea.name_head
+            while cur != NO_IDX {
+                let na: NameRecord = a.names[cur.to_u64()]
+                let on_a: [u8] = na.old_name.slice(arena_a)
+                let nh_b: u64 = hash_ci_pair(b_eidx, on_a)
+                let b_nidx: u32 = b.find_name_idx(b_eidx, on_a, nh_b)
+                if b_nidx == NO_IDX {
+                    return false
+                }
+                let nb: NameRecord = b.names[b_nidx.to_u64()]
+                if !bytes_eq(on_a, nb.old_name.slice(arena_b)) {
+                    return false
+                }
+                if !span_opt_eq(arena_a, na.new_name, arena_b, nb.new_name) {
+                    return false
+                }
+                if !span_opt_eq(arena_a, na.new_email, arena_b, nb.new_email) {
+                    return false
+                }
+                cur = na.next
+            }
+            i += 1u64
+        }
+        true
+    }
+}

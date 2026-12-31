@@ -1,0 +1,157 @@
+# `git_mailmap` — Pure Blood Zero-Alloc Git `.mailmap` Parser, Indexed Resolver & Writer
+
+<!-- blood-libs:install:start -->
+> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/git-mailmap@v0.1.0 --name git_mailmap` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).
+<!-- blood-libs:install:end -->
+
+Clean-room, sans-I/O, zero-allocation **Git `.mailmap` (`gitmailmap(5)`)** streaming parser,
+contiguous-arena flat-indexed `Snapshot` resolver, multi-file merger, and canonical round-trip
+writer in pure **Blood `v0.0.26`**, with exact semantic parity to
+[`gix-mailmap 0.36.2`](https://github.com/GitoxideLabs/gitoxide) (`GitoxideLabs/gitoxide`,
+MIT OR Apache-2.0).
+
+## Capabilities & Scope
+
+- **Zero-Allocation Streaming Parser (`parser.blood`, `@derive(Copy)`):**
+  - `EntryIter` streams all 5 valid `gitmailmap(5)` / `gix-mailmap` entry forms directly over
+    `[u8]` with **0 heap allocations** (proven under `@budget(max_heap_allocs: 0)`), accelerated
+    with SIMD `std.bytes.find_byte`.
+  - Exact `gix-mailmap 0.36.2` line semantics: LF/CRLF splitting, full-line `#` comments at
+    column 0, leading-whitespace `#` kept as name, Unicode `White_Space` trimming (all 25
+    code points, lossless on invalid UTF-8), trailing content / inline `#` comments ignored
+    after the parsed identity pair, malformed second identities ignored, and empty second email
+    (`<>`) supported.
+  - Three modes: `EntryIter.next` / `parse_ignore_errors` (Git-compatible silent skip),
+    `EntryIter.next_strict` / `parse_strict` (structured `MailmapError` with `ErrorKind`,
+    1-based `line`, and offending `Span`), and `EntryIter.next_result` / `parse_all_results`
+    (per-line result stream).
+- **Contiguous-Arena Flat-Indexed `Snapshot` (`snapshot.blood`):**
+  - Single contiguous `std.bytes.Bytes` arena (one `memcpy` per `.mailmap` buffer) plus two
+    flat power-of-two open-addressing hash tables (`email_table`, `name_table`) over 40-byte
+    `@derive(Copy)` `EmailRecord` and `NameRecord` descriptors — O(N) build with zero sorting
+    overhead and O(1) average-case lookup.
+  - **`Snapshot.try_resolve_view` and `Snapshot.resolve_view` execute with 0 heap allocations**
+    per query (proven under `@budget(max_heap_allocs: 0)` in the Blood BIR VM).
+  - Owned helpers: `Snapshot.try_resolve`, `Snapshot.resolve` (`ResolvedIdentity`, raw-byte
+    lossless), and `Snapshot.resolve_str` (`ResolvedStr`, validated UTF-8).
+  - Full precedence & merge parity: first-seen `old_email` / `old_name` casing preserved,
+    partial field updates on email-only collisions, full `(new_name, new_email)` replacement on
+    `(old_name, old_email)` collisions, `(old_name, old_email)` precedence over email-only
+    fallbacks, email-case normalization on case-mismatched hits, and multi-mailmap merging via
+    `Snapshot.merge`, `merge_bytes`, `merge_bytes_strict`, and `merge_entries`.
+  - Canonical sorted enumeration (`Snapshot.entries`) ordered by `(old_email, old_name)` via
+    `cmp_ignore_ascii_case`, plus order-independent structural `std.Eq`.
+- **Canonical Writer & Zero-Alloc Formatter (`writer.blood`):**
+  - `MailmapWriter` (`comment`, `blank_line`, `write_entry`, `write_entry_view`, `write_snapshot`)
+    and `to_mailmap` / `to_mailmap_str` emit minimal canonical `.mailmap` files that round-trip
+    losslessly.
+  - `format_entry_into` formats any `EntryView` into a caller-supplied `[u8]` slice with
+    **0 heap allocations** (`@budget(max_heap_allocs: 0)` proven).
+
+## Design Highlights
+
+- **Pure & freestanding:** `caps: []`, `0 unsafe`, `0 extern service`, zero external dependencies
+  (`std` only) — compiles identically on native LLVM, BIR VM, and freestanding
+  `wasm32-unknown-unknown` (`0` host imports).
+- **Proven zero-allocation hot paths:** `EntryIter`, `Snapshot.try_resolve_view`,
+  `Snapshot.resolve_view`, `format_entry_into`, and ASCII case-folding / hashing primitives are
+  verified under `@budget(max_heap_allocs: 0)` in the Blood BIR VM.
+- **Thoroughly tested:** 42 tests porting all upstream `gix-mailmap 0.36.2` parse, snapshot,
+  utility, and `git check-mailmap` baseline vectors, plus `std.Tape` property tests (merge-split
+  invariance, canonical round-trips, case-folding invariance) and arbitrary-byte zero-trap fuzzing.
+
+## Installation
+
+Add `git_mailmap` to your `package.blood`:
+
+```blood
+Package {
+    name: "my_git_tool"
+    src: "."
+    deps: [
+        Dep { name: "git_mailmap", git: "https://github.com/Blood-Libs/git-mailmap", tag: "v0.1.0", caps: [] }
+    ]
+    caps: []
+}
+```
+
+## Quick Start
+
+### Building a `Snapshot` and Resolving Identities
+
+```blood
+let input: str = """
+Joe R. Developer <joe@example.com> <bugs@example.com>
+Jane Doe <jane@example.com> Jane <bugs@example.com>
+"""
+
+let snap: git_mailmap.Snapshot = git_mailmap.Snapshot.from_bytes(input)
+let r: git_mailmap.ResolvedStr = snap.resolve_str("Jane", "BUGS@example.com")?
+assert r.name == "Jane Doe"
+assert r.email == "jane@example.com"
+assert r.changed
+```
+
+### Zero-Allocation Streaming & Lookup (`@budget(max_heap_allocs: 0)`)
+
+```blood
+let it: git_mailmap.EntryIter = git_mailmap.EntryIter.new()
+loop {
+    let .Some(ev) = it.next(raw_bytes) else { break }
+    let old_email: [u8] = ev.old_email_bytes(raw_bytes)
+    let _ = old_email
+}
+
+if snap.try_resolve_view("Jane", "bugs@example.com") is .Some(rv) {
+    let mapped_name: [u8] = if rv.has_name() { snap.span_bytes(rv.name) } else { "Jane" }
+    let mapped_email: [u8] = if rv.has_email() { snap.span_bytes(rv.email) } else { "bugs@example.com" }
+    let _ = (mapped_name, mapped_email)
+}
+```
+
+### Merging Multiple `.mailmap` Files & Writing Canonically
+
+```blood
+let snap: git_mailmap.Snapshot = git_mailmap.Snapshot.parse_strict(repo_mailmap)?
+snap.merge_bytes(override_mailmap)
+let canonical: str = git_mailmap.to_mailmap_str(snap)?
+```
+
+## Parity & Coverage vs `gix-mailmap 0.36.2`
+
+| Feature | `gix-mailmap 0.36.2` (Rust) | Blood `git_mailmap` `0.1.0` | Notes |
+|---|---|---|---|
+| All 5 `gitmailmap(5)` entry forms | Yes | Yes | Identical parsing & error diagnostics |
+| `#` comments, blank lines, LF/CRLF, Unicode `trim` | Yes (`bstr`) | Yes (SIMD + Unicode `White_Space`) | Exact leading-space `#` & empty `<>` parity |
+| Strict & ignore-errors modes | `parse` / `parse_ignore_errors` | `parse_strict`, `parse_ignore_errors`, `parse_all_results` | Structured `@derive(Copy)` `MailmapError` |
+| Zero-alloc streaming entry iterator | `parse::Lines` | `EntryIter` (`@derive(Copy)`) | `@budget(max_heap_allocs: 0)` proven |
+| Contiguous-arena O(1) `Snapshot` | Sorted `Vec<EmailEntry>` (O(log N), many heap allocs) | Contiguous arena + flat open-addressing hash tables (O(1)) | Same semantics, fewer allocs |
+| Zero-alloc lookup | `try_resolve_ref` | `try_resolve_view` / `resolve_view` | `@budget(max_heap_allocs: 0)` proven |
+| Partial email-only vs full name+email overwrites | Yes | Yes | Exact `git check-mailmap` baseline parity |
+| Non-UTF-8 raw byte keys & ASCII case folding | Yes (`BStr`) | Yes (`[u8]` / `Vec<u8>`) | Non-ASCII bytes never folded |
+| Canonical sorted `entries()` & `Eq` | Yes | Yes | Exact `(old_email, old_name)` sort order |
+| Canonical writer & zero-alloc formatter | Not included | `MailmapWriter`, `to_mailmap`, `format_entry_into` | Lossless round-trip |
+| External dependencies / WASM32 freestanding | 4 crates (`bstr`, `gix-actor`, `gix-date`, `gix-error`) | **0 deps**, `caps: []`, `0 unsafe` | 0 host imports on `wasm32-unknown-unknown` |
+
+## Limitations
+
+- **Sans-I/O by design (`caps: []`):** This package performs zero filesystem or Git object-store
+  I/O; callers read `.mailmap` or `mailmap.blob` bytes from disk/repository and pass `[u8]` slices.
+- **Maximum arena size:** `Span` uses `u32` byte offsets and lengths for 8-byte compact cache
+  layout, supporting combined `.mailmap` arenas up to 4 GiB.
+- **No timestamp parsing (`gix-date`):** `git_mailmap` focuses purely on actor `(name, email)`
+  remapping rather than Git commit timestamps; callers retain their original timestamps untouched.
+
+## Verification
+
+```bash
+blood check
+blood lint
+blood test --engine vm
+blood test --engine native
+```
+
+## License
+
+Licensed under the **Apache License, Version 2.0** (see [`LICENSE`](LICENSE) and
+[`NOTICE.md`](NOTICE.md)).

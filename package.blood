@@ -1,0 +1,10 @@
+/// Pure Blood zero-allocation Git `.mailmap` (`gitmailmap(5)`) streaming parser,
+/// contiguous-arena flat-indexed `Snapshot` resolver, multi-mailmap merger, and canonical writer.
+/// Zero capabilities (`caps: []`), zero `unsafe`, zero external dependencies,
+/// compatible with native LLVM, BIR VM, and freestanding `wasm32-unknown-unknown`.
+Package {
+    name: "git_mailmap"
+    version: "0.1.0"
+    src: "."
+    caps: []
+}

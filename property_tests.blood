@@ -1,0 +1,416 @@
+/// Zero-allocation `@budget(max_heap_allocs: 0)` proofs (`EntryIter`, `Snapshot.try_resolve_view`,
+/// `Snapshot.resolve_view`, `format_entry_into`, case-folding & hashing primitives),
+/// `std.Tape` property tests (merge-split invariance, canonical writer round-trip, case-folding
+/// invariance, streaming-vs-owned equivalence), and arbitrary-byte zero-trap fuzz tests.
+namespace git_mailmap
+
+// ---------------------------------------------------------------------------
+// 1. `@budget(max_heap_allocs: 0)` Proofs
+// ---------------------------------------------------------------------------
+
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+priv fn zero_alloc_entry_iter_pass(doc: [u8]) -> u64 {
+    let it: EntryIter = EntryIter.new()
+    let acc: u64 = 0u64
+    let valid_cnt: u64 = 0u64
+    let err_cnt: u64 = 0u64
+    loop {
+        let .Some(res) = it.next_result(doc) else { break }
+        match res {
+            .Entry { entry } => {
+                valid_cnt += 1u64
+                acc = (acc * 31u64) ^ entry.line.to_u64() ^ entry.old_email.len.to_u64()
+                acc = (acc * 17u64) ^ entry.new_name.len.to_u64() ^ entry.new_email.len.to_u64()
+                acc = (acc * 13u64) ^ entry.old_name.len.to_u64()
+            },
+            .Invalid { error } => {
+                err_cnt += 1u64
+                acc = (acc * 37u64) ^ error.line ^ error.span.len.to_u64()
+            },
+        }
+    }
+    acc ^ (valid_cnt << 16u64) ^ (err_cnt << 8u64)
+}
+
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+priv fn zero_alloc_snapshot_resolve_batch(snap: Snapshot) -> u64 {
+    let q_names: [str; 8] = [
+        "Foo",
+        "Joe",
+        "janE",
+        "Jane",
+        "janE",
+        "Jean",
+        "Jean",
+        "Unknown",
+    ]
+    let q_emails: [str; 8] = [
+        "Joe@example.com",
+        "bugs@example.com",
+        "Bugs@example.com",
+        "jane@laptop.(none)",
+        "jane@ipad.(none)",
+        "bugs@example.com",
+        "BUGS@example.com",
+        "nobody@example.com",
+    ]
+    let acc: u64 = 0u64
+    let hits: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 8u64 {
+        let nm: [u8] = q_names[i]
+        let em: [u8] = q_emails[i]
+        if snap.try_resolve_view(nm, em) is .Some(rv) {
+            hits += 1u64
+            let rn: [u8] = if rv.has_name() { snap.span_bytes(rv.name) } else { nm }
+            let re: [u8] = if rv.has_email() { snap.span_bytes(rv.email) } else { em }
+            acc = (acc * 31u64) ^ rn.len() ^ re.len()
+            if rn.len() > 0u64 { acc = acc ^ rn[0u64].to_u64() }
+            if re.len() > 0u64 { acc = acc ^ re[0u64].to_u64() }
+        } else {
+            let rv2: ResolvedView = snap.resolve_view(nm, em)
+            assert !rv2.is_changed()
+            acc = (acc * 17u64) ^ nm.len() ^ em.len()
+        }
+        i += 1u64
+    }
+    (hits << 32u64) | (acc & 0xFFFF_FFFFu64)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn zero_alloc_format_entries(doc: [u8]) -> u64 fails { MailmapError } {
+    let it: EntryIter = EntryIter.new()
+    let scratch: [u8; 128] = [0u8; 128]
+    let total_bytes: u64 = 0u64
+    loop {
+        let .Some(ev) = it.next(doc) else { break }
+        let n: u64 = format_entry_into(ev, doc, mut scratch)?
+        total_bytes += n
+    }
+    total_bytes
+}
+
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+priv fn zero_alloc_case_and_hash_ops() -> u64 {
+    let acc: u64 = 0u64
+    if eq_ignore_ascii_case("Alice@Corp.Example", "alice@corp.example") { acc += 1u64 }
+    if cmp_ignore_ascii_case("alpha@a.example", "BETA@a.example") == .Less { acc += 2u64 }
+    let h1: u64 = hash_ci_bytes("Alice@Corp.Example")
+    let h2: u64 = hash_ci_bytes("alice@corp.example")
+    if h1 == h2 { acc += 4u64 }
+    let p1: u64 = hash_ci_pair(7u32, "Joe R. Dev")
+    let p2: u64 = hash_ci_pair(7u32, "joe r. dev")
+    if p1 == p2 { acc += 8u64 }
+    acc
+}
+
+test "budget_zero_alloc_entry_iter_streaming" {
+    let doc: str = """
+# mailmap comments
+Joe R. Developer <joe@example.com>
+<proper@example.com> <old@example.com>
+Jane Doe <jane@example.com> <jane@laptop.(none)>
+Jane Doe <jane@example.com> Jane <bugs@example.com> # inline note
+<jane@example.com> Jane <Jane@ipad.(none)>
+malformed line without email
+<broken
+Canonical <canon@example.com> <>
+"""
+    let score: u64 = zero_alloc_entry_iter_pass(doc)
+    assert score != 0u64
+}
+
+test "budget_zero_alloc_snapshot_resolve_view" {
+    let doc: str = """
+Joe R. Developer <joe@example.com>
+Joe R. Developer <joe@example.com> Joe <bugs@example.com>
+Jane Doe <jane@example.com> <jane@laptop.(none)>
+Jane Doe <jane@example.com> Jane <bugs@example.com>
+<jane@example.com> Jane <Jane@ipad.(none)>
+"""
+    let snap: Snapshot = Snapshot.from_bytes(doc)
+    let res: u64 = zero_alloc_snapshot_resolve_batch(snap)
+    // Out of 8 queries, 6 resolve/normalize and 2 are unchanged misses.
+    assert (res >> 32u64) == 6u64
+}
+
+test "budget_zero_alloc_format_entry_into" {
+    let doc: str = "A <a@x.example>\n<b@x.example> <bo@x.example>\nC <c@x.example> <co@x.example>\nD <d@x.example> D0 <do@x.example>\n<e@x.example> E0 <eo@x.example>\n"
+    let n: u64 = zero_alloc_format_entries(doc)?
+    assert n > 100u64
+}
+
+test "budget_zero_alloc_case_folding_and_hashing" {
+    assert zero_alloc_case_and_hash_ops() == 15u64
+}
+
+// ---------------------------------------------------------------------------
+// 2. `std.Tape` Property Tests
+// ---------------------------------------------------------------------------
+
+priv fn pick_name(mut t: std.Tape) -> str {
+    let names: [str; 10] = [
+        "Alice",
+        "Bob",
+        "Carol",
+        "Dave",
+        "Eve",
+        "Renée Müller",
+        "Łukasz",
+        "ALICE",
+        "bob",
+        "Jane Doe",
+    ]
+    names[t.pick(10u64)].clone()
+}
+
+priv fn pick_email(mut t: std.Tape) -> str {
+    let emails: [str; 10] = [
+        "a@corp.example",
+        "b@corp.example",
+        "c@corp.example",
+        "shared@corp.example",
+        "A@CORP.EXAMPLE",
+        "Shared@Corp.Example",
+        "dev@old.example",
+        "ops@old.example",
+        "user@legacy.example",
+        "team@project.example",
+    ]
+    emails[t.pick(10u64)].clone()
+}
+
+priv fn gen_entry(mut t: std.Tape) -> Entry {
+    let form: u64 = t.pick(6u64)
+    let nn: str = pick_name(mut t)
+    let ne: str = pick_email(mut t)
+    let on: str = pick_name(mut t)
+    let oe: str = pick_email(mut t)
+    if form == 0u64 {
+        Entry.change_name_by_email(nn, oe)
+    } else if form == 1u64 {
+        Entry.change_email_by_email(ne, oe)
+    } else if form == 2u64 {
+        Entry.change_name_and_email_by_email(nn, ne, oe)
+    } else if form == 3u64 {
+        Entry.change_name_and_email_by_name_and_email(nn, ne, on, oe)
+    } else if form == 4u64 {
+        Entry.change_email_by_name_and_email(ne, on, oe)
+    } else {
+        Entry.empty()
+    }
+}
+
+priv fn flip_ascii_case(src: [u8], mut t: std.Tape) -> Vec<u8> {
+    let n: u64 = src.len()
+    let out: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = src[i]
+        let nb: u8 = if t.pick(2u64) == 0u64 {
+            if b >= 0x41u8 && b <= 0x5Au8 {
+                b + 32u8
+            } else if b >= 0x61u8 && b <= 0x7Au8 {
+                b - 32u8
+            } else {
+                b
+            }
+        } else {
+            b
+        }
+        out.push(nb)
+        i += 1u64
+    }
+    out
+}
+
+test "prop_merge_split_invariance" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let count: u64 = 1u64 + t.pick(16u64)
+    let entries: Vec<Entry> = Vec.with_capacity<Entry>(count)
+    let i: u64 = 0u64
+    while i < count {
+        entries.push(gen_entry(mut t))
+        i += 1u64
+    }
+    let whole: Snapshot = Snapshot.from_entries(entries.view_of())
+    let split: u64 = t.pick(count + 1u64)
+
+    // Incremental `merge_entries` matches one-shot build.
+    let inc: Snapshot = Snapshot.from_entries(entries.view_of()[0u64..split])
+    inc.merge_entries(entries.view_of()[split..count])
+    assert inc == whole
+
+    // Two-snapshot `Snapshot.merge` matches one-shot build.
+    let left: Snapshot = Snapshot.from_entries(entries.view_of()[0u64..split])
+    let right: Snapshot = Snapshot.from_entries(entries.view_of()[split..count])
+    left.merge(right)
+    assert left == whole
+}
+
+test "prop_canonical_writer_round_trip" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let count: u64 = t.pick(16u64)
+    let entries: Vec<Entry> = Vec.with_capacity<Entry>(count)
+    let i: u64 = 0u64
+    while i < count {
+        entries.push(gen_entry(mut t))
+        i += 1u64
+    }
+    let s1: Snapshot = Snapshot.from_entries(entries.view_of())
+    let wire: Vec<u8> = to_mailmap(s1)
+    let s2: Snapshot = Snapshot.parse_strict(wire.view_of())?
+    assert s1 == s2
+    assert s1.entries() == s2.entries()
+
+    let q: u64 = 0u64
+    while q < 6u64 {
+        let nm: str = pick_name(mut t)
+        let em: str = pick_email(mut t)
+        assert s1.resolve(nm, em) == s2.resolve(nm, em)
+        q += 1u64
+    }
+}
+
+test "prop_ascii_case_insensitive_lookup_agreement" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let count: u64 = 1u64 + t.pick(14u64)
+    let entries: Vec<Entry> = Vec.with_capacity<Entry>(count)
+    let i: u64 = 0u64
+    while i < count {
+        entries.push(gen_entry(mut t))
+        i += 1u64
+    }
+    let snap: Snapshot = Snapshot.from_entries(entries.view_of())
+
+    let q: u64 = 0u64
+    while q < 6u64 {
+        let nm: str = pick_name(mut t)
+        let em: str = pick_email(mut t)
+        let nm_alt: Vec<u8> = flip_ascii_case(nm, mut t)
+        let em_alt: Vec<u8> = flip_ascii_case(em, mut t)
+
+        let r1: ResolvedIdentity = snap.resolve(nm, em)
+        let r2: ResolvedIdentity = snap.resolve(nm_alt.view_of(), em_alt.view_of())
+        // Final resolved emails are always ASCII-case-equivalent (and identical when mapped/normalized).
+        assert eq_ignore_ascii_case(r1.email.view_of(), r2.email.view_of())
+        // Final resolved names are always ASCII-case-equivalent (identical whenever remapped).
+        assert eq_ignore_ascii_case(r1.name.view_of(), r2.name.view_of())
+        q += 1u64
+    }
+}
+
+test "prop_entry_iter_matches_owned_parsers" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let w: MailmapWriter = MailmapWriter.new()
+    let count: u64 = t.pick(12u64)
+    let i: u64 = 0u64
+    while i < count {
+        if t.pick(4u64) == 0u64 {
+            w.comment("note")
+        }
+        w.write_entry(gen_entry(mut t))
+        i += 1u64
+    }
+    let bytes: Vec<u8> = MailmapWriter.into_bytes(move w)
+    let strict_list: Vec<Entry> = parse_strict(bytes.view_of())?
+    let ignore_list: Vec<Entry> = parse_ignore_errors(bytes.view_of())
+    assert strict_list == ignore_list
+
+    let it: EntryIter = EntryIter.new()
+    let idx: u64 = 0u64
+    loop {
+        let .Some(ev) = it.next(bytes.view_of()) else { break }
+        assert ev.to_owned(bytes.view_of()) == strict_list[idx]
+        idx += 1u64
+    }
+    assert idx == strict_list.len()
+}
+
+// ---------------------------------------------------------------------------
+// 3. Zero-Trap Arbitrary-Byte Fuzz Tests
+// ---------------------------------------------------------------------------
+
+priv fn draw_fuzz_bytes(mut t: std.Tape, max_len: u64) -> Vec<u8> {
+    let alphabet: [u8; 32] = [
+        0x3Cu8, 0x3Eu8, 0x23u8, 0x40u8, 0x2Eu8, 0x20u8, 0x09u8, 0x0Au8,
+        0x0Du8, 0x00u8, 0x41u8, 0x61u8, 0x42u8, 0x62u8, 0x5Au8, 0x7Au8,
+        0x30u8, 0x39u8, 0x2Du8, 0x5Fu8, 0xC2u8, 0xA0u8, 0xE2u8, 0x80u8,
+        0x83u8, 0xE3u8, 0xC3u8, 0xA9u8, 0xFEu8, 0xFFu8, 0x28u8, 0x29u8,
+    ]
+    let n: u64 = t.pick(max_len + 1u64)
+    let out: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = if t.pick(6u64) == 0u64 {
+            t.pick(256u64).to_u8()
+        } else {
+            alphabet[t.pick(32u64)]
+        }
+        out.push(b)
+        i += 1u64
+    }
+    out
+}
+
+test "fuzz_arbitrary_mailmap_bytes_zero_traps" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let runs: u64 = 0u64
+    for _ in 0u64..16u64 {
+        let buf: Vec<u8> = draw_fuzz_bytes(mut t, 96u64)
+        let raw: [u8] = buf.view_of()
+
+        // 1. Streaming `EntryIter` never traps.
+        let it: EntryIter = EntryIter.new()
+        let seen: u64 = 0u64
+        loop {
+            let .Some(_) = it.next_result(raw) else { break }
+            seen += 1u64
+            if seen > 256u64 {
+                break
+            }
+        }
+
+        // 2. Strict parser either succeeds or returns structured `MailmapError`.
+        let strict_ok: bool = try {
+            let _ = parse_strict(raw)?
+            true
+        } catch {
+            MailmapError { .. } => false,
+        }
+        let _ = strict_ok
+
+        // 3. `Snapshot.from_bytes`, `entries()`, `to_mailmap()`, and resolution never trap.
+        let snap: Snapshot = Snapshot.from_bytes(raw)
+        let _ = snap.entries()
+        let _ = to_mailmap(snap)
+        let _ = snap.try_resolve_view("Alice", "a@corp.example")
+        let _ = snap.resolve(raw, raw)
+        runs += 1u64
+    }
+    assert runs == 16u64
+}
+
+test "fuzz_arbitrary_queries_against_snapshot_zero_traps" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let doc: str = """
+Alice Dev <alice@corp.example> <a@old.example>
+Bob Dev <bob@corp.example> Bob <shared@corp.example>
+<carol@corp.example> Carol <shared@corp.example>
+Canonical <canon@corp.example> <>
+"""
+    let snap: Snapshot = Snapshot.from_bytes(doc)
+    let runs: u64 = 0u64
+    for _ in 0u64..20u64 {
+        let qn: Vec<u8> = draw_fuzz_bytes(mut t, 48u64)
+        let qe: Vec<u8> = draw_fuzz_bytes(mut t, 48u64)
+        let rv: ResolvedView = snap.resolve_view(qn.view_of(), qe.view_of())
+        let id: ResolvedIdentity = snap.resolve(qn.view_of(), qe.view_of())
+        assert rv.is_changed() == id.changed
+        runs += 1u64
+    }
+    assert runs == 20u64
+}

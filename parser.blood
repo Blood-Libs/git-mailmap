@@ -1,0 +1,313 @@
+/// Zero-allocation streaming `.mailmap` parser (`EntryIter`, `LineResult`, `parse_line_view`)
+/// and owned parsers (`parse_strict`, `parse_ignore_errors`, `parse_all_results`).
+///
+/// Follows `gitmailmap(5)` and `gix-mailmap 0.36.2` (`src/parse.rs`) line-for-line:
+/// - Splits lines on `\n`, stripping a preceding `\r` (`\r\n`).
+/// - Skips empty lines and lines whose very first byte (before trimming) is `#`.
+/// - Trims leading and trailing Unicode `White_Space` (matching `bstr::ByteSlice::trim`).
+/// - Parses up to two `[Name] <email>` pairs using SIMD `std.bytes.find_byte`.
+/// - Ignores trailing text (including inline `#` comments) and malformed second identities.
+/// - Permits an empty second email (`<>`), while rejecting an empty first email.
+namespace git_mailmap
+
+// ---------------------------------------------------------------------------
+// Streaming `LineResult` & Zero-Allocation `EntryIter` (`@derive(Copy)`)
+// ---------------------------------------------------------------------------
+
+/// Per-line outcome yielded by [[EntryIter.next_result]] with 0 heap allocations.
+@derive(Copy, Eq, Show)
+pub enum LineResult {
+    /// Successfully parsed mailmap entry view.
+    Entry { pub entry: EntryView }
+    /// Malformed non-empty, non-comment line with 1-based line number and span.
+    Invalid { pub error: MailmapError }
+}
+
+/// Owned per-line outcome returned by [[parse_all_results]].
+@derive(Eq, Show)
+pub enum OwnedLineResult {
+    /// Successfully parsed owned mailmap entry.
+    Entry { pub entry: Entry }
+    /// Malformed line error.
+    Invalid { pub error: MailmapError }
+}
+
+/// Zero-allocation streaming iterator over `.mailmap` entries in a `[u8]` buffer.
+///
+/// `@derive(Copy)` and verified under `@budget(max_heap_allocs: 0)` in the Blood BIR VM.
+@derive(Copy, Eq, Show)
+pub struct EntryIter {
+    pub pos: u64
+    pub line: u64
+}
+
+/// Construct a new [[EntryIter]] positioned at byte 0, line 0.
+@inline(always)
+pub fn EntryIter.new() -> EntryIter {
+    EntryIter { pos: 0u64, line: 0u64 }
+}
+
+/// Parse one `[name] <email>` pair inside `buf[start..end)`.
+///
+/// Returns `(has_bracket, name_span, email_span, rest_start)`, or fails with
+/// `MissingClosingBracket` / `EmptyEmail` when `buf[start..end)` contains `<`.
+@inline
+priv fn parse_name_and_email(
+    buf: [u8],
+    start: u64,
+    end: u64,
+    line_span: Span,
+    line_no: u64,
+    allow_empty_email: bool,
+) -> (bool, Span, Span, u64) fails { MailmapError } {
+    let open: u64 = std.bytes.find_byte(buf, start, end, 0x3Cu8)
+    if open >= end {
+        return (false, Span.none(), Span.none(), start)
+    }
+    let after_open: u64 = open + 1u64
+    let close: u64 = std.bytes.find_byte(buf, after_open, end, 0x3Eu8)
+    if close >= end {
+        fail MailmapError.new(.MissingClosingBracket, line_no, line_span)
+    }
+    let e_start: u64 = skip_ws(buf, after_open, close)
+    let e_end: u64 = trim_end_ws(buf, e_start, close)
+    if e_start >= e_end && !allow_empty_email {
+        fail MailmapError.new(.EmptyEmail, line_no, line_span)
+    }
+    let email_span: Span = Span.from_bounds(e_start, e_end)
+
+    let n_start: u64 = skip_ws(buf, start, open)
+    let n_end: u64 = trim_end_ws(buf, n_start, open)
+    let name_span: Span = if n_start < n_end {
+        Span.from_bounds(n_start, n_end)
+    } else {
+        Span.none()
+    }
+    (true, name_span, email_span, close + 1u64)
+}
+
+/// Parse one already-trimmed non-empty line `buf[start..end)` with exact `gix-mailmap 0.36.2` semantics.
+@inline
+priv fn parse_trimmed_line(
+    buf: [u8],
+    start: u64,
+    end: u64,
+    line_no: u64,
+) -> EntryView fails { MailmapError } {
+    let line_span: Span = Span.from_bounds(start, end)
+    let (has1, name1, email1, rest_start): (bool, Span, Span, u64) = parse_name_and_email(
+        buf,
+        start,
+        end,
+        line_span,
+        line_no,
+        false,
+    )?
+    if !has1 {
+        fail MailmapError.new(.MissingEmail, line_no, line_span)
+    }
+
+    // Parse optional second `[commit-name] <commit-email>`; per `gix-mailmap 0.36.2`,
+    // errors in the trailing second identity are silently treated as absent, and an
+    // empty second email (`<>`) is accepted.
+    let (has2, name2, email2, _): (bool, Span, Span, u64) = parse_name_and_email(
+        buf,
+        rest_start,
+        end,
+        line_span,
+        line_no,
+        true,
+    ) catch {
+        MailmapError { .. } => (false, Span.none(), Span.none(), rest_start),
+    }
+
+    let line_u32: u32 = line_no.to_u32()
+    if !has2 {
+        // Form 1: `Proper Name <commit@email>`
+        if name1.is_some() {
+            return EntryView {
+                line: line_u32,
+                kind: .ChangeNameByEmail,
+                new_name: name1,
+                new_email: Span.none(),
+                old_name: Span.none(),
+                old_email: email1,
+            }
+        }
+        // Bare `<email>` without proper name or second email is invalid.
+        fail MailmapError.new(.MissingMappingTarget, line_no, line_span)
+    }
+
+    if name1.is_some() {
+        if name2.is_some() {
+            // Form 4: `Proper Name <proper@email> Commit Name <commit@email>`
+            EntryView {
+                line: line_u32,
+                kind: .ChangeNameAndEmailByNameAndEmail,
+                new_name: name1,
+                new_email: email1,
+                old_name: name2,
+                old_email: email2,
+            }
+        } else {
+            // Form 3: `Proper Name <proper@email> <commit@email>`
+            EntryView {
+                line: line_u32,
+                kind: .ChangeNameAndEmailByEmail,
+                new_name: name1,
+                new_email: email1,
+                old_name: Span.none(),
+                old_email: email2,
+            }
+        }
+    } else if name2.is_some() {
+        // Form 5: `<proper@email> Commit Name <commit@email>`
+        EntryView {
+            line: line_u32,
+            kind: .ChangeEmailByNameAndEmail,
+            new_name: Span.none(),
+            new_email: email1,
+            old_name: name2,
+            old_email: email2,
+        }
+    } else {
+        // Form 2: `<proper@email> <commit@email>`
+        EntryView {
+            line: line_u32,
+            kind: .ChangeEmailByEmail,
+            new_name: Span.none(),
+            new_email: email1,
+            old_name: Span.none(),
+            old_email: email2,
+        }
+    }
+}
+
+/// Parse a standalone single line (without trailing `\r`/`\n` required) into an [[EntryView]]
+/// with **0 heap allocations**. Fails with `MissingEmail` on empty or comment lines.
+pub fn parse_line_view(line: [u8], line_no: u64) -> EntryView fails { MailmapError } {
+    let n: u64 = line.len()
+    let end: u64 = n
+    if end > 0u64 && line[end - 1u64] == 0x0Au8 {
+        end -= 1u64
+        if end > 0u64 && line[end - 1u64] == 0x0Du8 {
+            end -= 1u64
+        }
+    }
+    let s: u64 = skip_ws(line, 0u64, end)
+    let e: u64 = trim_end_ws(line, s, end)
+    if s >= e {
+        fail MailmapError.new(.MissingEmail, line_no, Span.from_bounds(0u64, end))
+    }
+    parse_trimmed_line(line, s, e, line_no)?
+}
+
+/// Advance [[EntryIter]] to the next non-blank, non-comment line in `buf` with **0 heap allocations**,
+/// returning either `.Entry` or `.Invalid` (exact parity with `gix_mailmap::parse`).
+@inline
+pub fn EntryIter.next_result(mut it: EntryIter, buf: [u8]) -> Option<LineResult> {
+    let n: u64 = buf.len()
+    while it.pos < n {
+        let line_start: u64 = it.pos
+        let nl: u64 = std.bytes.find_byte(buf, line_start, n, 0x0Au8)
+        let line_end: u64 = nl
+        if nl < n {
+            it.pos = nl + 1u64
+            if line_end > line_start && buf[line_end - 1u64] == 0x0Du8 {
+                line_end -= 1u64
+            }
+        } else {
+            it.pos = n
+        }
+        it.line += 1u64
+
+        // Empty line or full-line `#` comment at byte 0 (before trimming, matching `gix-mailmap`).
+        if line_start >= line_end {
+            continue
+        }
+        if buf[line_start] == 0x23u8 {
+            continue
+        }
+
+        let s: u64 = skip_ws(buf, line_start, line_end)
+        let e: u64 = trim_end_ws(buf, s, line_end)
+        if s >= e {
+            continue
+        }
+
+        let res: LineResult = try {
+            let ev: EntryView = parse_trimmed_line(buf, s, e, it.line)?
+            .Entry { entry: ev }
+        } catch {
+            err => .Invalid { error: err },
+        }
+        return .Some(res)
+    }
+    .None
+}
+
+/// Advance [[EntryIter]] to the next valid [[EntryView]], silently skipping malformed lines
+/// with **0 heap allocations** (exact parity with `gix_mailmap::parse_ignore_errors`).
+@inline
+pub fn EntryIter.next(mut it: EntryIter, buf: [u8]) -> Option<EntryView> {
+    loop {
+        let .Some(res) = it.next_result(buf) else { return .None }
+        match res {
+            .Entry { entry } => return .Some(entry),
+            .Invalid { .. } => continue,
+        }
+    }
+}
+
+/// Advance [[EntryIter]] to the next valid [[EntryView]], failing immediately on any malformed line
+/// with **0 heap allocations**.
+@inline
+pub fn EntryIter.next_strict(mut it: EntryIter, buf: [u8]) -> Option<EntryView> fails { MailmapError } {
+    let .Some(res) = it.next_result(buf) else { return .None }
+    match res {
+        .Entry { entry } => .Some(entry),
+        .Invalid { error } => fail error,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Owned Batch Parsers (`parse_strict`, `parse_ignore_errors`, `parse_all_results`)
+// ---------------------------------------------------------------------------
+
+/// Parse all entries in `buf`, failing with [[MailmapError]] on the first malformed line.
+pub fn parse_strict(buf: [u8]) -> Vec<Entry> fails { MailmapError } {
+    let out: Vec<Entry> = Vec.new<Entry>()
+    let it: EntryIter = EntryIter.new()
+    loop {
+        let .Some(ev) = it.next_strict(buf)? else { break }
+        out.push(ev.to_owned(buf))
+    }
+    out
+}
+
+/// Parse all valid entries in `buf`, silently ignoring malformed lines (matching `git` and
+/// `gix_mailmap::parse_ignore_errors`).
+pub fn parse_ignore_errors(buf: [u8]) -> Vec<Entry> {
+    let out: Vec<Entry> = Vec.new<Entry>()
+    let it: EntryIter = EntryIter.new()
+    loop {
+        let .Some(ev) = it.next(buf) else { break }
+        out.push(ev.to_owned(buf))
+    }
+    out
+}
+
+/// Parse every non-blank, non-comment line in `buf`, preserving both valid [[Entry]] items and
+/// per-line [[MailmapError]] diagnostics (matching `gix_mailmap::parse(buf).collect()`).
+pub fn parse_all_results(buf: [u8]) -> Vec<OwnedLineResult> {
+    let out: Vec<OwnedLineResult> = Vec.new<OwnedLineResult>()
+    let it: EntryIter = EntryIter.new()
+    loop {
+        let .Some(res) = it.next_result(buf) else { break }
+        match res {
+            .Entry { entry } => out.push(.Entry { entry: entry.to_owned(buf) }),
+            .Invalid { error } => out.push(.Invalid { error: error }),
+        }
+    }
+    out
+}
