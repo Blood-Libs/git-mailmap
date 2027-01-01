@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>git-mailmap | Blood-Libs Pure Blood Library</title>
+  <meta name="description" content="git-mailmap (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep Git .mailmap author/committer identity canonicalizer: all 5 gitmailmap(5) fo">
+  <link rel="canonical" href="https://blood-libs.github.io/git-mailmap/">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Blood-Libs">
+  <meta property="og:title" content="git-mailmap | Blood-Libs Pure Blood Library">
+  <meta property="og:description" content="git-mailmap (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep Git .mailmap author/committer identity canonicalizer: all 5 gitmailmap(5) fo">
+  <meta property="og:url" content="https://blood-libs.github.io/git-mailmap/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="git-mailmap | Blood-Libs Pure Blood Library">
+  <meta name="twitter:description" content="git-mailmap (v0.1.0): Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep Git .mailmap author/committer identity canonicalizer: all 5 gitmailmap(5) fo">
+  <script>(function(){try{var t=localStorage.getItem("blood-libs-theme");if(!t){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+  <link rel="stylesheet" href="./style.css">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": "git-mailmap", "description": "Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep Git .mailmap author/committer identity canonicalizer: all 5 gitmailmap(5) forms, dual open-addressed flat-arena Snapshot, canonical writer & O(1) zero-alloc lookups", "version": "v0.1.0", "programmingLanguage": "Blood", "codeRepository": "https://github.com/Blood-Libs/git-mailmap", "url": "https://blood-libs.github.io/git-mailmap/", "license": "https://opensource.org/licenses/Apache-2.0", "keywords": ["blood", "blood-lang", "git", "identity", "mailmap", "wasm32", "zero-alloc", "zero-unsafe", "gitmailmap"], "dateModified": "2026-12-31"}</script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="live-status" class="sr-only" aria-live="polite"></div>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand-group">
+        <a class="brand" href="../"><svg class="brand-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#161513"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 1 1 7.5 17.5 Z" fill="#9E1B24"/><path d="M16 5.5 L24.5 17.5 A8.8 8.8 0 0 1 16 26.3 Z" fill="#C9333E"/><path d="M16 11 L20 17.2 A4.2 4.2 0 0 1 16 21.8 Z" fill="#F7F6F3" fill-opacity="0.22"/></svg><span>Blood-Libs</span></a>
+        <span class="crumb-sep" aria-hidden="true">/</span><span class="crumb-current">git-mailmap</span>
+      </div>
+      <nav class="site-nav" id="site-nav" aria-label="Primary">
+        <a href="#install">Install</a><a href="#benchmarks">Benchmarks</a><a href="#documentation">Docs</a><a href="#api">API</a><a href="#changelog">Changelog</a><a href="https://github.com/Blood-Libs/git-mailmap" rel="noopener">GitHub</a>
+      </nav>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch to dark theme">
+          <span class="theme-label">Dark</span>
+        </button>
+        <button type="button" class="icon-btn menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="site-nav" aria-label="Toggle navigation menu">
+          Menu
+        </button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    
+    <section class="masthead">
+      <div class="container">
+        <h1>git-mailmap</h1>
+        <p class="masthead-sub">Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep Git .mailmap author/committer identity canonicalizer: all 5 gitmailmap(5) forms, dual open-addressed flat-arena Snapshot, canonical writer &amp; O(1) zero-alloc lookups</p>
+        <div class="meta-line"><span>Version <strong class="mono">v0.1.0</strong></span><span>License <strong>Apache-2.0</strong></span><span>Purity <strong class="mono">caps: []</strong>, 0 unsafe</span><span>Target <strong class="mono">wasm32-unknown-unknown</strong></span><span>Tests <strong class="tnum">42/42 native passed</strong> (0.97s)</span><span>Upstream <strong>gix-mailmap 0.36.2 + gix-actor 0.45.0</strong></span></div>
+        <div class="cta-row">
+          <a class="btn-primary" href="https://github.com/Blood-Libs/git-mailmap" rel="noopener">View source on GitHub</a>
+          <a class="btn-quiet" href="https://github.com/Blood-Libs/git-mailmap/releases/tag/v0.1.0" rel="noopener">Release v0.1.0</a>
+          <a class="btn-quiet" href="../benchmarks/">All benchmarks</a>
+        </div>
+      </div>
+    </section>
+
+    <div class="container">
+      <section class="section" id="install">
+        <h2>Install</h2>
+        <p class="section-lead">Requires Blood <span class="mono">v0.0.26</span>. Core library declares <span class="mono">caps: []</span> and uses zero <span class="mono">unsafe</span> blocks.</p>
+        <div class="install-grid">
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">CLI (blood pkg add)</span>
+              <button type="button" class="copy-btn" data-copy="install-cmd" aria-label="Copy install command">Copy</button>
+            </div>
+            <pre><code id="install-cmd"><span class="tok-kw">blood</span> <span class="tok-kw">pkg</span> <span class="tok-kw">add</span> github:Blood-Libs/<span class="tok-kw">git</span>-mailmap@v0.1.0 --name git_mailmap</code></pre>
+          </div>
+          <div class="copy-block">
+            <div class="copy-head">
+              <span class="mono">package.blood</span>
+              <button type="button" class="copy-btn" data-copy="pkg-blood-snip" aria-label="Copy package.blood snippet">Copy</button>
+            </div>
+            <pre><code id="pkg-blood-snip"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_app&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    deps: [<span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;git_mailmap&quot;</span>, caps: [] }]
+    caps: []
+}</code></pre>
+          </div>
+        </div>
+      </section>
+
+      
+        <section class="section" id="benchmarks">
+          <h2>Benchmarks vs Rust 1.101</h2>
+          <p class="section-lead">Measured on AMD Ryzen 9 9950X3D (Ubuntu 24.04, Blood v0.0.26, rustc 1.101.0) with deterministic fixtures and exact FNV-1a parity checksums. Full suite in <a href="../benchmarks/">Blood-Libs Benchmarks</a>.</p>
+          <div class="bench-grid">
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native x86_64 latency</span>
+                <span class="bench-verdict is-blood">Blood 1.89x faster</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:53.0%"></div></div><span class="bar-val">0.430 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">0.812 ms</span></div>
+              <p class="bench-note">81 iters per sample, 15 ABBA rounds, lower is faster.</p>
+            </div>
+            
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">WASM32 freestanding (Node v22 V8)</span>
+                <span class="bench-verdict is-blood">Blood 2.15x faster</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:46.4%"></div></div><span class="bar-val">0.480 ms</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">1.034 ms</span></div>
+              <p class="bench-note">54 iters per sample, 0 host imports, lower is faster.</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native ELF binary size</span>
+                <span class="bench-verdict is-blood">-61% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:39.0%"></div></div><span class="bar-val">159.6 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">409.4 KiB</span></div>
+              <p class="bench-note">WASM Oz gzip: <strong>8.5 KiB</strong> vs Rust 46.4 KiB (-82%)</p>
+            </div>
+            <div class="bench-panel">
+              <div class="bench-panel-head">
+                <span class="bench-panel-title">Native peak RSS</span>
+                <span class="bench-verdict is-blood">-14% vs Rust</span>
+              </div>
+              <div class="bar-row"><span class="bar-label">Blood</span><div class="bar-track"><div class="bar-fill blood" style="width:86.2%"></div></div><span class="bar-val">2368 KiB</span></div>
+              <div class="bar-row"><span class="bar-label">Rust</span><div class="bar-track"><div class="bar-fill rust" style="width:100.0%"></div></div><span class="bar-val">2748 KiB</span></div>
+              <p class="bench-note">Measured with default overflow traps enabled in Blood.</p>
+            </div>
+          </div>
+          
+          <div class="verify-box">
+            <div><span class="verify-label">Fixture size</span><span class="verify-val">264801 bytes</span></div>
+            <div><span class="verify-label">FNV-1a parity checksum</span><span class="verify-val">2094211452278712838</span></div>
+            <div><span class="verify-label">5x liveness scaling</span><span class="verify-val">Blood 5.02x / Rust 4.96x</span></div>
+            <div style="grid-column: 1 / -1;"><span class="verify-label">Fixture SHA-256</span><span class="verify-val">4ffa9b32b2897fc9479260262e56c8a34799229d0718df514dad9390a7576e4b</span></div>
+          </div>
+          <div class="caveat-box"><strong>Methodology note</strong><p><strong>Blood is 1.89× faster natively</strong> (<code>0.430 ms</code> vs <code>0.812 ms</code>) and <strong>Blood is 2.15× faster in WASM32</strong> (-82% <code>Oz</code> gz), with <code>0 unsafe</code>, <code>caps: []</code>, -61% native ELF, and -14% Peak RSS.</p></div>
+        </section>
+
+      <section class="section" id="documentation">
+        <h2>Documentation</h2>
+        <div class="prose"><p>Clean-room, sans-I/O, zero-allocation <strong>Git <code>.mailmap</code> (<code>gitmailmap(5)</code>)</strong> streaming parser, contiguous-arena flat-indexed <code>Snapshot</code> resolver, multi-file merger, and canonical round-trip writer in pure <strong>Blood <code>v0.0.26</code></strong>, with exact semantic parity to <a href="https://github.com/GitoxideLabs/gitoxide" rel="noopener"><code>gix-mailmap 0.36.2</code></a> (<code>GitoxideLabs/gitoxide</code>, MIT OR Apache-2.0).</p>
+<h2 id="doc-capabilities-scope">Capabilities &amp; Scope<a class="heading-anchor" href="#doc-capabilities-scope" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Zero-Allocation Streaming Parser (<code>parser.blood</code>, <code>@derive(Copy)</code>):</strong></li><li><code>EntryIter</code> streams all 5 valid <code>gitmailmap(5)</code> / <code>gix-mailmap</code> entry forms directly over <code>[u8]</code> with <strong>0 heap allocations</strong> (proven under <code>@budget(max_heap_allocs: 0)</code>), accelerated with SIMD <code>std.bytes.find_byte</code>.</li><li>Exact <code>gix-mailmap 0.36.2</code> line semantics: LF/CRLF splitting, full-line <code>#</code> comments at column 0, leading-whitespace <code>#</code> kept as name, Unicode <code>White_Space</code> trimming (all 25 code points, lossless on invalid UTF-8), trailing content / inline <code>#</code> comments ignored after the parsed identity pair, malformed second identities ignored, and empty second email (<code>&lt;&gt;</code>) supported.</li><li>Three modes: <code>EntryIter.next</code> / <code>parse_ignore_errors</code> (Git-compatible silent skip), <code>EntryIter.next_strict</code> / <code>parse_strict</code> (structured <code>MailmapError</code> with <code>ErrorKind</code>, 1-based <code>line</code>, and offending <code>Span</code>), and <code>EntryIter.next_result</code> / <code>parse_all_results</code> (per-line result stream).</li><li><strong>Contiguous-Arena Flat-Indexed <code>Snapshot</code> (<code>snapshot.blood</code>):</strong></li><li>Single contiguous <code>std.bytes.Bytes</code> arena (one <code>memcpy</code> per <code>.mailmap</code> buffer) plus two flat power-of-two open-addressing hash tables (<code>email_table</code>, <code>name_table</code>) over 40-byte <code>@derive(Copy)</code> <code>EmailRecord</code> and <code>NameRecord</code> descriptors — O(N) build with zero sorting overhead and O(1) average-case lookup.</li><li><strong><code>Snapshot.try_resolve_view</code> and <code>Snapshot.resolve_view</code> execute with 0 heap allocations</strong> per query (proven under <code>@budget(max_heap_allocs: 0)</code> in the Blood BIR VM).</li><li>Owned helpers: <code>Snapshot.try_resolve</code>, <code>Snapshot.resolve</code> (<code>ResolvedIdentity</code>, raw-byte lossless), and <code>Snapshot.resolve_str</code> (<code>ResolvedStr</code>, validated UTF-8).</li><li>Full precedence &amp; merge parity: first-seen <code>old_email</code> / <code>old_name</code> casing preserved, partial field updates on email-only collisions, full <code>(new_name, new_email)</code> replacement on <code>(old_name, old_email)</code> collisions, <code>(old_name, old_email)</code> precedence over email-only fallbacks, email-case normalization on case-mismatched hits, and multi-mailmap merging via <code>Snapshot.merge</code>, <code>merge_bytes</code>, <code>merge_bytes_strict</code>, and <code>merge_entries</code>.</li><li>Canonical sorted enumeration (<code>Snapshot.entries</code>) ordered by <code>(old_email, old_name)</code> via <code>cmp_ignore_ascii_case</code>, plus order-independent structural <code>std.Eq</code>.</li><li><strong>Canonical Writer &amp; Zero-Alloc Formatter (<code>writer.blood</code>):</strong></li><li><code>MailmapWriter</code> (<code>comment</code>, <code>blank_line</code>, <code>write_entry</code>, <code>write_entry_view</code>, <code>write_snapshot</code>) and <code>to_mailmap</code> / <code>to_mailmap_str</code> emit minimal canonical <code>.mailmap</code> files that round-trip losslessly.</li><li><code>format_entry_into</code> formats any <code>EntryView</code> into a caller-supplied <code>[u8]</code> slice with <strong>0 heap allocations</strong> (<code>@budget(max_heap_allocs: 0)</code> proven).</li></ul>
+<h2 id="doc-design-highlights">Design Highlights<a class="heading-anchor" href="#doc-design-highlights" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Pure &amp; freestanding:</strong> <code>caps: []</code>, <code>0 unsafe</code>, <code>0 extern service</code>, zero external dependencies (<code>std</code> only) — compiles identically on native LLVM, BIR VM, and freestanding <code>wasm32-unknown-unknown</code> (<code>0</code> host imports).</li><li><strong>Proven zero-allocation hot paths:</strong> <code>EntryIter</code>, <code>Snapshot.try_resolve_view</code>, <code>Snapshot.resolve_view</code>, <code>format_entry_into</code>, and ASCII case-folding / hashing primitives are verified under <code>@budget(max_heap_allocs: 0)</code> in the Blood BIR VM.</li><li><strong>Thoroughly tested:</strong> 42 tests porting all upstream <code>gix-mailmap 0.36.2</code> parse, snapshot, utility, and <code>git check-mailmap</code> baseline vectors, plus <code>std.Tape</code> property tests (merge-split invariance, canonical round-trips, case-folding invariance) and arbitrary-byte zero-trap fuzzing.</li></ul>
+<h2 id="doc-installation">Installation<a class="heading-anchor" href="#doc-installation" aria-label="Link to section">#</a></h2>
+<p>Add <code>git_mailmap</code> to your <code>package.blood</code>:</p>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-1" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-1"><span class="tok-kw">Package</span> {
+    name: <span class="tok-str">&quot;my_git_tool&quot;</span>
+    src: <span class="tok-str">&quot;.&quot;</span>
+    deps: [
+        <span class="tok-kw">Dep</span> { name: <span class="tok-str">&quot;git_mailmap&quot;</span>, git: <span class="tok-str">&quot;https://github.com/Blood-Libs/git-mailmap&quot;</span>, tag: <span class="tok-str">&quot;v0.1.0&quot;</span>, caps: [] }
+    ]
+    caps: []
+}</code></pre></div>
+<h2 id="doc-quick-start">Quick Start<a class="heading-anchor" href="#doc-quick-start" aria-label="Link to section">#</a></h2>
+<h3 id="doc-building-a-snapshot-and-resolving-identities">Building a <code>Snapshot</code> and Resolving Identities<a class="heading-anchor" href="#doc-building-a-snapshot-and-resolving-identities" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-2" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-2"><span class="tok-kw">let</span> input: <span class="tok-type">str</span> = <span class="tok-str">&quot;&quot;</span><span class="tok-str">&quot;
+Joe R. Developer &lt;joe@example.com&gt; &lt;bugs@example.com&gt;
+Jane Doe &lt;jane@example.com&gt; Jane &lt;bugs@example.com&gt;
+&quot;</span><span class="tok-str">&quot;&quot;</span>
+
+<span class="tok-kw">let</span> snap: git_mailmap.Snapshot = git_mailmap.Snapshot.from_bytes(input)
+<span class="tok-kw">let</span> r: git_mailmap.ResolvedStr = snap.resolve_str(<span class="tok-str">&quot;Jane&quot;</span>, <span class="tok-str">&quot;BUGS@example.com&quot;</span>)?
+<span class="tok-kw">assert</span> r.name == <span class="tok-str">&quot;Jane Doe&quot;</span>
+<span class="tok-kw">assert</span> r.email == <span class="tok-str">&quot;jane@example.com&quot;</span>
+<span class="tok-kw">assert</span> r.changed</code></pre></div>
+<h3 id="doc-zero-allocation-streaming-lookup-budgetmax-heap-allocs-0">Zero-Allocation Streaming &amp; Lookup (<code>@budget(max_heap_allocs: 0)</code>)<a class="heading-anchor" href="#doc-zero-allocation-streaming-lookup-budgetmax-heap-allocs-0" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-3" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-3"><span class="tok-kw">let</span> it: git_mailmap.EntryIter = git_mailmap.EntryIter.new()
+<span class="tok-kw">loop</span> {
+    <span class="tok-kw">let</span> .Some(ev) = it.next(raw_bytes) <span class="tok-kw">else</span> { <span class="tok-kw">break</span> }
+    <span class="tok-kw">let</span> old_email: [<span class="tok-type">u8</span>] = ev.old_email_bytes(raw_bytes)
+    <span class="tok-kw">let</span> _ = old_email
+}
+
+<span class="tok-kw">if</span> snap.try_resolve_view(<span class="tok-str">&quot;Jane&quot;</span>, <span class="tok-str">&quot;bugs@example.com&quot;</span>) is .Some(rv) {
+    <span class="tok-kw">let</span> mapped_name: [<span class="tok-type">u8</span>] = <span class="tok-kw">if</span> rv.has_name() { snap.span_bytes(rv.name) } <span class="tok-kw">else</span> { <span class="tok-str">&quot;Jane&quot;</span> }
+    <span class="tok-kw">let</span> mapped_email: [<span class="tok-type">u8</span>] = <span class="tok-kw">if</span> rv.has_email() { snap.span_bytes(rv.email) } <span class="tok-kw">else</span> { <span class="tok-str">&quot;bugs@example.com&quot;</span> }
+    <span class="tok-kw">let</span> _ = (mapped_name, mapped_email)
+}</code></pre></div>
+<h3 id="doc-merging-multiple-mailmap-files-writing-canonically">Merging Multiple <code>.mailmap</code> Files &amp; Writing Canonically<a class="heading-anchor" href="#doc-merging-multiple-mailmap-files-writing-canonically" aria-label="Link to section">#</a></h3>
+<div class="copy-block"><div class="copy-head"><span class="mono">blood</span><button type="button" class="copy-btn" data-copy="doc-code-4" aria-label="Copy blood snippet">Copy</button></div><pre><code id="doc-code-4"><span class="tok-kw">let</span> snap: git_mailmap.Snapshot = git_mailmap.Snapshot.parse_strict(repo_mailmap)?
+snap.merge_bytes(override_mailmap)
+<span class="tok-kw">let</span> canonical: <span class="tok-type">str</span> = git_mailmap.to_mailmap_str(snap)?</code></pre></div>
+<h2 id="doc-parity-coverage-vs-gix-mailmap-0362">Parity &amp; Coverage vs <code>gix-mailmap 0.36.2</code><a class="heading-anchor" href="#doc-parity-coverage-vs-gix-mailmap-0362" aria-label="Link to section">#</a></h2>
+<div class="table-wrap"><table><thead><tr><th>Feature</th><th><code>gix-mailmap 0.36.2</code> (Rust)</th><th>Blood <code>git_mailmap</code> <code>0.1.0</code></th><th>Notes</th></tr></thead><tbody><tr><td>All 5 <code>gitmailmap(5)</code> entry forms</td><td>Yes</td><td>Yes</td><td>Identical parsing &amp; error diagnostics</td></tr><tr><td><code>#</code> comments, blank lines, LF/CRLF, Unicode <code>trim</code></td><td>Yes (<code>bstr</code>)</td><td>Yes (SIMD + Unicode <code>White_Space</code>)</td><td>Exact leading-space <code>#</code> &amp; empty <code>&lt;&gt;</code> parity</td></tr><tr><td>Strict &amp; ignore-errors modes</td><td><code>parse</code> / <code>parse_ignore_errors</code></td><td><code>parse_strict</code>, <code>parse_ignore_errors</code>, <code>parse_all_results</code></td><td>Structured <code>@derive(Copy)</code> <code>MailmapError</code></td></tr><tr><td>Zero-alloc streaming entry iterator</td><td><code>parse::Lines</code></td><td><code>EntryIter</code> (<code>@derive(Copy)</code>)</td><td><code>@budget(max_heap_allocs: 0)</code> proven</td></tr><tr><td>Contiguous-arena O(1) <code>Snapshot</code></td><td>Sorted <code>Vec&lt;EmailEntry&gt;</code> (O(log N), many heap allocs)</td><td>Contiguous arena + flat open-addressing hash tables (O(1))</td><td>Same semantics, fewer allocs</td></tr><tr><td>Zero-alloc lookup</td><td><code>try_resolve_ref</code></td><td><code>try_resolve_view</code> / <code>resolve_view</code></td><td><code>@budget(max_heap_allocs: 0)</code> proven</td></tr><tr><td>Partial email-only vs full name+email overwrites</td><td>Yes</td><td>Yes</td><td>Exact <code>git check-mailmap</code> baseline parity</td></tr><tr><td>Non-UTF-8 raw byte keys &amp; ASCII case folding</td><td>Yes (<code>BStr</code>)</td><td>Yes (<code>[u8]</code> / <code>Vec&lt;u8&gt;</code>)</td><td>Non-ASCII bytes never folded</td></tr><tr><td>Canonical sorted <code>entries()</code> &amp; <code>Eq</code></td><td>Yes</td><td>Yes</td><td>Exact <code>(old_email, old_name)</code> sort order</td></tr><tr><td>Canonical writer &amp; zero-alloc formatter</td><td>Not included</td><td><code>MailmapWriter</code>, <code>to_mailmap</code>, <code>format_entry_into</code></td><td>Lossless round-trip</td></tr><tr><td>External dependencies / WASM32 freestanding</td><td>4 crates (<code>bstr</code>, <code>gix-actor</code>, <code>gix-date</code>, <code>gix-error</code>)</td><td><strong>0 deps</strong>, <code>caps: []</code>, <code>0 unsafe</code></td><td>0 host imports on <code>wasm32-unknown-unknown</code></td></tr></tbody></table></div>
+<h2 id="doc-limitations">Limitations<a class="heading-anchor" href="#doc-limitations" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Sans-I/O by design (<code>caps: []</code>):</strong> This package performs zero filesystem or Git object-store I/O; callers read <code>.mailmap</code> or <code>mailmap.blob</code> bytes from disk/repository and pass <code>[u8]</code> slices.</li><li><strong>Maximum arena size:</strong> <code>Span</code> uses <code>u32</code> byte offsets and lengths for 8-byte compact cache layout, supporting combined <code>.mailmap</code> arenas up to 4 GiB.</li><li><strong>No timestamp parsing (<code>gix-date</code>):</strong> <code>git_mailmap</code> focuses purely on actor <code>(name, email)</code> remapping rather than Git commit timestamps; callers retain their original timestamps untouched.</li></ul>
+<h2 id="doc-verification">Verification<a class="heading-anchor" href="#doc-verification" aria-label="Link to section">#</a></h2>
+<div class="copy-block"><div class="copy-head"><span class="mono">bash</span><button type="button" class="copy-btn" data-copy="doc-code-5" aria-label="Copy bash snippet">Copy</button></div><pre><code id="doc-code-5"><span class="tok-kw">blood</span> <span class="tok-kw">check</span>
+<span class="tok-kw">blood</span> <span class="tok-kw">lint</span>
+<span class="tok-kw">blood</span> <span class="tok-kw">test</span> --engine vm
+<span class="tok-kw">blood</span> <span class="tok-kw">test</span> --engine native</code></pre></div>
+<h2 id="doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101">Benchmarks (Blood <code>v0.0.26</code> / pkg <code>v0.1.0</code> vs Rust <code>1.101</code>)<a class="heading-anchor" href="#doc-benchmarks-blood-v0026-pkg-v010-vs-rust-1101" aria-label="Link to section">#</a></h2>
+<p>Measured on Linux x86_64 (AMD Ryzen 9 9950X3D, Ubuntu 24.04 Docker, Clang 18.1.3, LLD/<code>wasm-ld</code> 18.1.3, <code>rustc 1.101.0</code>, Node.js v22.24.0 V8, <code>wasm-opt</code> 108, <code>gzip -9 -n</code>) against <code>gix-mailmap</code> 0.36.2 + <code>gix-actor</code> 0.45.0 using identical fixtures, identical FNV-1a 64-bit output checksums (<code>2094211452278712838</code>), ABBA interleaving, and <code>5×</code> liveness gates. Full harness and all 250 libraries: <a href="../benchmarks/"><code>Blood-Libs/benchmarks</code></a>.</p>
+<p><strong>Workload:</strong> 249-git-mailmap Benchmark Workload (Git <code>.mailmap</code> Parsing, Snapshot Indexing &amp; Batch Signature Resolution)</p>
+<div class="table-wrap"><table><thead><tr><th>Metric</th><th class="num">Blood <code>v0.0.26</code> (<code>0 unsafe</code>)</th><th class="num">Rust <code>1.101</code> (<code>lto=fat</code>)</th><th>Comparison</th></tr></thead><tbody><tr><td><strong>Native x86_64 speed</strong> (median, 15 ABBA)</td><td class="num">0.430 ms/call</td><td class="num">0.812 ms/call</td><td><strong>Blood 1.89× faster</strong></td></tr><tr><td><strong>Native Peak RSS</strong> (<code>/usr/bin/time -v</code>)</td><td class="num">2368 KiB</td><td class="num">2748 KiB</td><td>-14%</td></tr><tr><td><strong>Native ELF binary</strong> (stripped release)</td><td class="num">159.6 KiB</td><td class="num">409.4 KiB</td><td>-61%</td></tr><tr><td><strong>Release build time</strong> (cold)</td><td class="num">2.5s</td><td class="num">10.2s</td><td>4.1× faster Blood build</td></tr><tr><td><strong>WASM32 speed</strong> (Node V8, 0 host imports)</td><td class="num">0.480 ms/call</td><td class="num">1.034 ms/call</td><td><strong>Blood 2.15× faster</strong></td></tr><tr><td><strong>WASM32 <code>speed</code> size</strong> (raw / <code>gzip -9 -n</code>)</td><td class="num">23.4 KiB / <strong>9.3 KiB</strong></td><td class="num">139.8 KiB / 48.6 KiB</td><td>-81% gzip</td></tr><tr><td><strong>WASM32 <code>size + wasm-opt -Oz</code></strong> (raw / gz)</td><td class="num">17.5 KiB / <strong>8.5 KiB</strong></td><td class="num">107.3 KiB / 46.4 KiB</td><td>-82% gzip</td></tr><tr><td><strong>Native LLVM test suite</strong> (<code>--engine native</code>)</td><td class="num"><code>ok listed=0 picked=42 executed=42 passed=42 failed=0 skipped=0 refused=0</code> (0.97s)</td><td class="num">—</td><td>0 failed, 0 refused</td></tr></tbody></table></div>
+<blockquote><p><strong>Honest note:</strong> <strong>Blood is 1.89× faster natively</strong> (<code>0.430 ms</code> vs <code>0.812 ms</code>) and <strong>Blood is 2.15× faster in WASM32</strong> (-82% <code>Oz</code> gz), with <code>0 unsafe</code>, <code>caps: []</code>, -61% native ELF, and -14% Peak RSS.</p></blockquote>
+<h2 id="doc-license">License<a class="heading-anchor" href="#doc-license" aria-label="Link to section">#</a></h2>
+<p>Licensed under the <strong>Apache License, Version 2.0</strong> (see <a href="https://github.com/Blood-Libs/git-mailmap/blob/main/LICENSE" rel="noopener"><code>LICENSE</code></a> and <a href="https://github.com/Blood-Libs/git-mailmap/blob/main/NOTICE.md" rel="noopener"><code>NOTICE.md</code></a>).</p></div>
+      </section>
+
+      
+    <section class="section" id="api">
+      <h2>API &amp; Modules</h2>
+      <p class="section-lead">9 Blood files, 3,242 LOC, 17 public functions, and 16 public types/constants extracted directly from <span class="mono">main</span>.</p>
+      
+      <div class="toolbar">
+        <div class="field field-search">
+          <label for="mod-search">Filter modules and symbols</label>
+          <input id="mod-search" class="input" type="search" placeholder="Search file path, pub fn, struct, enum..." autocomplete="off">
+        </div>
+      </div>
+      <div class="results-bar">
+        <span id="mod-count">Showing 8 of 8 files</span>
+      </div>
+      <div class="module-list" id="mod-list">
+        <details class="module-row" data-search="error.blood pub fn is_ascii_ws(b: u8) -&gt; bool pub fn skip_ws(data: [u8], pos: u64, end: u64) -&gt; u64 pub fn trim_end_ws(data: [u8], start: u64, end: u64) -&gt; u64 pub fn ascii_to_lower(b: u8) -&gt; u8 pub fn bytes_eq(a: [u8], b: [u8]) -&gt; bool pub fn clone_bytes(xs: [u8]) -&gt; vec&lt;u8&gt; pub fn eq_ignore_ascii_case(a: [u8], b: [u8]) -&gt; bool pub fn cmp_ignore_ascii_case(a: [u8], b: [u8]) -&gt; ordering pub fn hash_ci_bytes(bytes: [u8]) -&gt; u64 pub fn hash_ci_pair(email_idx: u32, name: [u8]) -&gt; u64 pub const no_span pub const no_idx pub struct span pub enum errorkind pub struct mailmaperror"><summary><span class="mod-file">error.blood</span><span class="mod-meta mod-hide-sm">330 LOC</span><span class="mod-meta mod-hide-sm">5 types</span><span class="mod-meta">10 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> NO_SPAN</li><li><span class="tok-kw">pub</span> <span class="tok-kw">const</span> NO_IDX</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Span</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> ErrorKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> MailmapError</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> is_ascii_ws(b: <span class="tok-type">u8</span>) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> skip_ws(data: [<span class="tok-type">u8</span>], pos: <span class="tok-type">u64</span>, end: <span class="tok-type">u64</span>) -&gt; <span class="tok-type">u64</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> trim_end_ws(data: [<span class="tok-type">u8</span>], start: <span class="tok-type">u64</span>, end: <span class="tok-type">u64</span>) -&gt; <span class="tok-type">u64</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> ascii_to_lower(b: <span class="tok-type">u8</span>) -&gt; <span class="tok-type">u8</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> bytes_eq(a: [<span class="tok-type">u8</span>], b: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> clone_bytes(xs: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">Vec</span>&lt;<span class="tok-type">u8</span>&gt;</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> eq_ignore_ascii_case(a: [<span class="tok-type">u8</span>], b: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">bool</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> cmp_ignore_ascii_case(a: [<span class="tok-type">u8</span>], b: [<span class="tok-type">u8</span>]) -&gt; Ordering</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> hash_ci_bytes(bytes: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">u64</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> hash_ci_pair(email_idx: <span class="tok-type">u32</span>, name: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">u64</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/git-mailmap/blob/main/error.blood" rel="noopener">View error.blood on GitHub</a></p></div></details><details class="module-row" data-search="parser.blood pub fn parse_line_view(line: [u8], line_no: u64) -&gt; entryview fails pub fn parse_strict(buf: [u8]) -&gt; vec&lt;entry&gt; fails pub fn parse_ignore_errors(buf: [u8]) -&gt; vec&lt;entry&gt; pub fn parse_all_results(buf: [u8]) -&gt; vec&lt;ownedlineresult&gt; pub enum lineresult pub enum ownedlineresult pub struct entryiter"><summary><span class="mod-file">parser.blood</span><span class="mod-meta mod-hide-sm">313 LOC</span><span class="mod-meta mod-hide-sm">3 types</span><span class="mod-meta">4 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> LineResult</li><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> OwnedLineResult</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> EntryIter</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_line_view(line: [<span class="tok-type">u8</span>], line_no: <span class="tok-type">u64</span>) -&gt; EntryView <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_strict(buf: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">Vec</span>&lt;Entry&gt; <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_ignore_errors(buf: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">Vec</span>&lt;Entry&gt;</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> parse_all_results(buf: [<span class="tok-type">u8</span>]) -&gt; <span class="tok-type">Vec</span>&lt;OwnedLineResult&gt;</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/git-mailmap/blob/main/parser.blood" rel="noopener">View parser.blood on GitHub</a></p></div></details><details class="module-row" data-search="snapshot.blood  pub struct snapshot"><summary><span class="mod-file">snapshot.blood</span><span class="mod-meta mod-hide-sm">861 LOC</span><span class="mod-meta mod-hide-sm">1 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Snapshot</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/git-mailmap/blob/main/snapshot.blood" rel="noopener">View snapshot.blood on GitHub</a></p></div></details><details class="module-row" data-search="types.blood  pub enum entrykind pub struct entryview pub struct entry pub struct resolvedview pub struct resolvedidentity pub struct resolvedstr"><summary><span class="mod-file">types.blood</span><span class="mod-meta mod-hide-sm">302 LOC</span><span class="mod-meta mod-hide-sm">6 types</span><span class="mod-meta">0 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">enum</span> EntryKind</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> EntryView</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> Entry</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> ResolvedView</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> ResolvedIdentity</li><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> ResolvedStr</li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/git-mailmap/blob/main/types.blood" rel="noopener">View types.blood on GitHub</a></p></div></details><details class="module-row" data-search="writer.blood pub fn to_mailmap(snap: snapshot) -&gt; vec&lt;u8&gt; pub fn to_mailmap_str(snap: snapshot) -&gt; str fails pub fn format_entry_into( ev: entryview, source: [u8], mut out: [u8], ) -&gt; u64 fails pub struct mailmapwriter"><summary><span class="mod-file">writer.blood</span><span class="mod-meta mod-hide-sm">290 LOC</span><span class="mod-meta mod-hide-sm">1 types</span><span class="mod-meta">3 pub fn</span></summary><div class="mod-body"><p class="mod-group-label">Public types & constants</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">struct</span> MailmapWriter</li></ul><p class="mod-group-label">Public functions</p><ul class="mod-sig-list"><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_mailmap(snap: Snapshot) -&gt; <span class="tok-type">Vec</span>&lt;<span class="tok-type">u8</span>&gt;</li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> to_mailmap_str(snap: Snapshot) -&gt; <span class="tok-type">str</span> <span class="tok-kw">fails</span></li><li><span class="tok-kw">pub</span> <span class="tok-kw">fn</span> format_entry_into( ev: EntryView, source: [<span class="tok-type">u8</span>], <span class="tok-kw">mut</span> out: [<span class="tok-type">u8</span>], ) -&gt; <span class="tok-type">u64</span> <span class="tok-kw">fails</span></li></ul><p style="margin:0.75rem 0 0;font-size:0.8125rem;"><a href="https://github.com/Blood-Libs/git-mailmap/blob/main/writer.blood" rel="noopener">View writer.blood on GitHub</a></p></div></details><details class="module-row" data-search="parser_tests.blood test suite"><summary><span class="mod-file">parser_tests.blood</span><span class="mod-meta mod-hide-sm">322 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/git-mailmap/blob/main/parser_tests.blood" rel="noopener">View parser_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="property_tests.blood test suite"><summary><span class="mod-file">property_tests.blood</span><span class="mod-meta mod-hide-sm">416 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/git-mailmap/blob/main/property_tests.blood" rel="noopener">View property_tests.blood on GitHub</a></p></div></details><details class="module-row" data-search="snapshot_tests.blood test suite"><summary><span class="mod-file">snapshot_tests.blood</span><span class="mod-meta mod-hide-sm">408 LOC</span><span class="mod-meta mod-hide-sm">Test suite</span><span class="mod-meta">0 tests</span></summary><div class="mod-body"><p style="margin:0;font-size:0.8125rem;">Verification test file. <a href="https://github.com/Blood-Libs/git-mailmap/blob/main/snapshot_tests.blood" rel="noopener">View snapshot_tests.blood on GitHub</a></p></div></details>
+      </div>
+    </section>
+
+      
+        <section class="section" id="changelog">
+          <h2>Changelog</h2>
+          <div class="prose"><p>All notable changes to <code>git_mailmap</code> (<code>Blood-Libs/git-mailmap</code>) will be documented in this file.</p>
+<h2 id="chg-010---2026-12-31">[0.1.0] - 2026-12-31<a class="heading-anchor" href="#chg-010---2026-12-31" aria-label="Link to section">#</a></h2>
+<h3 id="chg-added">Added<a class="heading-anchor" href="#chg-added" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Spans, Errors &amp; Zero-Alloc Primitives (<code>error.blood</code>):</strong></li><li>Compact 8-byte <code>@derive(Copy, Eq, Show)</code> <code>Span</code> (<code>NO_SPAN</code> sentinel cleanly distinguishes absent fields from valid empty <code>&lt;&gt;</code> emails).</li><li>Structured <code>ErrorKind</code> (<code>MissingEmail</code>, <code>MissingClosingBracket</code>, <code>EmptyEmail</code>, <code>MissingMappingTarget</code>, <code>InvalidUtf8</code>, <code>BufferTooSmall</code>) and <code>MailmapError</code> with 1-based line number and offending span.</li><li>Exact Unicode <code>White_Space</code> trim (<code>skip_ws</code>, <code>trim_end_ws</code>), ASCII case folding (<code>ascii_to_lower</code>, <code>eq_ignore_ascii_case</code>, <code>cmp_ignore_ascii_case</code>), and SplitMix64-avalanched case-insensitive hashes (<code>hash_ci_bytes</code>, <code>hash_ci_pair</code>).</li><li><strong>Entry &amp; Resolution Models (<code>types.blood</code>):</strong></li><li><code>EntryKind</code> covering all 5 <code>gitmailmap(5)</code> / <code>gix-mailmap 0.36.2</code> forms, <code>@derive(Copy)</code> <code>EntryView</code> and <code>ResolvedView</code>, plus owned byte-lossless <code>Entry</code>, <code>ResolvedIdentity</code>, and UTF-8 <code>ResolvedStr</code>.</li><li><strong>Zero-Allocation Streaming &amp; Owned Parsers (<code>parser.blood</code>):</strong></li><li><code>@derive(Copy)</code> <code>EntryIter</code> (<code>next</code>, <code>next_strict</code>, <code>next_result</code>) accelerated with SIMD <code>std.bytes.find_byte</code>, plus <code>parse_line_view</code>, <code>parse_strict</code>, <code>parse_ignore_errors</code>, and <code>parse_all_results</code>.</li><li><strong>Contiguous-Arena Flat-Indexed <code>Snapshot</code> (<code>snapshot.blood</code>):</strong></li><li>Single-arena <code>std.bytes.Bytes</code> storage with flat open-addressing <code>email_table</code> and <code>name_table</code> over 40-byte <code>EmailRecord</code> / <code>NameRecord</code> descriptors.</li><li>O(1) zero-allocation <code>try_resolve_view</code> / <code>resolve_view</code> (<code>@budget(max_heap_allocs: 0)</code> proven), owned <code>try_resolve</code> / <code>resolve</code> / <code>resolve_str</code>, multi-mailmap merging (<code>merge</code>, <code>merge_bytes</code>, <code>merge_bytes_strict</code>, <code>merge_entries</code>), canonical sorted <code>entries()</code>, and order-independent <code>std.Eq</code>.</li><li><strong>Canonical Writer &amp; Formatter (<code>writer.blood</code>):</strong></li><li><code>MailmapWriter</code>, <code>to_mailmap</code>, <code>to_mailmap_str</code>, and zero-allocation <code>format_entry_into</code>.</li><li><strong>Verification Suite (<code>parser_tests.blood</code>, <code>snapshot_tests.blood</code>, <code>property_tests.blood</code>):</strong></li><li>42 BIR VM tests covering all upstream <code>gix-mailmap 0.36.2</code> and <code>git check-mailmap</code> baseline vectors, 4 <code>@budget(max_heap_allocs: 0)</code> proofs, <code>std.Tape</code> differential/round-trip properties, and arbitrary-byte zero-trap fuzzing.</li></ul></div>
+        </section>
+
+      <section class="section" id="related">
+        <h2>Related Packages</h2>
+        <p class="section-lead">Category: Web, HTTP &amp; Email. Topics: blood, blood-lang, git, identity, mailmap, wasm32, zero-alloc, zero-unsafe, gitmailmap.</p>
+        <div class="related-grid"><a class="pkg-card" href="../git-conventional/"><div class="pkg-card-top"><span class="pkg-name">git-conventional</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Zero-alloc Conventional Commits v1.0.0 codec: 52B CommitView, SIMD nibble scanner, multi-line footers, SemVer bump calculator, changelog renderer &amp; CommitWriter</p></a><a class="pkg-card" href="../codeowners/"><div class="pkg-card-top"><span class="pkg-name">codeowners</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Zero-alloc GitHub &amp; GitLab CODEOWNERS codec: 11 fast-path anti-ReDoS matcher + 64-bit segment Bloom filter, GitLab sections, 8-rule linter &amp; CodeownersWriter</p></a><a class="pkg-card" href="../git-url-parse/"><div class="pkg-card-top"><span class="pkg-name">git-url-parse</span><span class="pkg-ver">v0.1.0</span></div><p class="pkg-desc">Git URL parser, normalizer &amp; GitHub/GitLab/Bitbucket/Azure DevOps provider extractor: @budget(max_heap_allocs: 0) &amp; 100% git-url-parse 0.6.0 parity</p></a><a class="pkg-card" href="../mail-parser/"><div class="pkg-card-top"><span class="pkg-name">mail-parser</span><span class="pkg-ver">v0.2.4</span></div><p class="pkg-desc">Fault-tolerant RFC 5322 / MIME / Multipart email parser</p></a><a class="pkg-card" href="../web-feeds/"><div class="pkg-card-top"><span class="pkg-name">web-feeds</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">RSS/Atom/JSON Feed parser, RFC 9309 robots.txt, and Sitemap XML kit</p></a><a class="pkg-card" href="../whatwg-url/"><div class="pkg-card-top"><span class="pkg-name">whatwg-url</span><span class="pkg-ver">v0.2.0</span></div><p class="pkg-desc">WHATWG URL Living Standard, QueryPairs, percent-encoding, and IDNA/Punycode (100% WPT)</p></a></div>
+        <nav class="pager" aria-label="Adjacent packages"><a href="../oci-spec/"><span class="pager-dir">Previous package</span><span class="pager-name">oci-spec</span></a><a class="next" href="../proguard-map/"><span class="pager-dir">Next package</span><span class="pager-name">proguard-map</span></a></nav>
+      </section>
+    </div>
+    
+  </main>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>Blood-Libs</strong>: pure Blood (<span class="mono">caps: []</span>, 0 unsafe, freestanding <span class="mono">wasm32-unknown-unknown</span>) libraries.
+        <br>Updated 2027-01-01. Package license: Apache-2.0.
+      </div>
+      <div class="footer-links">
+        <a href="../">Catalog</a>
+        <a href="../benchmarks/" >Benchmarks</a>
+        <a href="./llms.txt">llms.txt</a>
+        <a href="https://github.com/Blood-Libs" rel="noopener">GitHub Org</a>
+      </div>
+    </div>
+  </footer>
+  <script src="./app.js" defer></script>
+</body>
+</html>

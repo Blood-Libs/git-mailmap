@@ -1,0 +1,26 @@
+# git-mailmap (Blood-Libs)
+
+> Pure-Blood (caps: [], 0 unsafe, freestanding wasm32) zero-dep Git .mailmap author/committer identity canonicalizer: all 5 gitmailmap(5) forms, dual open-addressed flat-arena Snapshot, canonical writer & O(1) zero-alloc lookups
+
+- Version: v0.1.0
+- Package name: git_mailmap
+- Install: `blood pkg add github:Blood-Libs/git-mailmap@v0.1.0 --name git_mailmap`
+- License: Apache-2.0
+- Purity: caps: [], 0 unsafe, freestanding wasm32-unknown-unknown
+- Category: Web, HTTP & Email
+- Repository: https://github.com/Blood-Libs/git-mailmap
+- Docs: https://blood-libs.github.io/git-mailmap/
+- Benchmarks: https://blood-libs.github.io/benchmarks/
+
+## Benchmark Summary (vs Rust 1.101, Ryzen 9 9950X3D)
+- Native x86_64: Blood 0.430 ms vs Rust 0.812 ms (1.89x Rust/Blood)
+- WASM32: Blood 0.480 ms vs Rust 1.034 ms
+- Native ELF: Blood 159.6 KiB vs Rust 409.4 KiB (-61%)
+- Peak RSS: Blood 2368 KiB vs Rust 2748 KiB (-14%)
+
+## Modules (5 source files, 3242 LOC, 17 pub fn)
+- `error.blood` (330 LOC, 10 pub fn, 5 pub types)
+- `parser.blood` (313 LOC, 4 pub fn, 3 pub types)
+- `snapshot.blood` (861 LOC, 0 pub fn, 1 pub types)
+- `types.blood` (302 LOC, 0 pub fn, 6 pub types)
+- `writer.blood` (290 LOC, 3 pub fn, 1 pub types)
