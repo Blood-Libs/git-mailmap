@@ -1,8 +1,18 @@
 # `git_mailmap` — Pure Blood Zero-Alloc Git `.mailmap` Parser, Indexed Resolver & Writer
 
-<!-- blood-libs:install:start -->
-> **Install (Blood `v0.0.26`):** `blood pkg add github:Blood-Libs/git-mailmap@v0.1.0 --name git_mailmap` · Pure Blood (`caps: []`, `0 unsafe`, native + freestanding `wasm32-unknown-unknown`).
-<!-- blood-libs:install:end -->
+<!-- blood-libs:header:start -->
+<p align="left"><a href="https://github.com/Blood-Libs/git-mailmap/actions/workflows/ci.yml"><img src="https://github.com/Blood-Libs/git-mailmap/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/blood-v0026.svg" alt="Blood v0.0.26"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/caps-empty.svg" alt="caps: []"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/unsafe-zero.svg" alt="0 unsafe"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/wasm-freestanding.svg" alt="wasm32 0 imports"> <img src="https://raw.githubusercontent.com/Blood-Libs/.github/main/assets/badges/license-apache2.svg" alt="Apache-2.0"></p>
+
+> **Install (`Blood v0.0.26`):** `blood pkg add github:Blood-Libs/git-mailmap@v0.1.0 --name git_mailmap`
+> **Docs & Benchmarks:** [blood-libs.github.io/git-mailmap/](https://blood-libs.github.io/git-mailmap/) · **Catalog:** [Blood-Libs Catalog](https://github.com/Blood-Libs/.github/blob/main/CATALOG.md) · **All 340 benchmarks:** [Blood-Libs/benchmarks](https://github.com/Blood-Libs/benchmarks) · **Category:** Data, Formats & Docs
+
+| Target | Blood `v0.0.26` | Rust `1.101` | Delta |
+|---|---:|---:|---|
+| Native x86_64 | 0.430 ms | 0.812 ms | **Blood 1.89× faster** |
+| WASM32 `Oz` gz | 8.5 KiB | 46.4 KiB | -82% |
+| Native ELF / RSS | 159.6 KiB / 2368 KiB | 409.4 KiB / 2748 KiB | -61% ELF |
+| LLVM Tests | 42/42 passed (0.97s) | N/A | `0 failed` |
+<!-- blood-libs:header:end -->
 
 Clean-room, sans-I/O, zero-allocation **Git `.mailmap` (`gitmailmap(5)`)** streaming parser,
 contiguous-arena flat-indexed `Snapshot` resolver, multi-file merger, and canonical round-trip
